@@ -91,6 +91,7 @@ test_that("a runtime ships only what its SHIP file lists", {
 # ---- the rJava shim's R half -------------------------------------------------
 
 rj <- new.env()
+assign(".packageName", "rJava", rj)  # the S4 classes in classes.R are defined in a package
 for (f in list.files(ss_resource("shims", "rJava", "R"), full.names = TRUE)) sys.source(f, rj)
 
 test_that("R values are typed as rJava passes them", {

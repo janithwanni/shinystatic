@@ -44,3 +44,13 @@ test_that("the site check catches a home path in any public text file", {
   writeLines(sprintf('{"path": "%s/data.csv"}', home_dir()), file.path(site, "apps", "x", "app.json"))
   expect_error(check_public_privacy(site), "apps/x/app.json")
 })
+
+test_that("Windows paths are made public and scrubbed too", {
+  withr::local_options(shinystatic.base = "C:/Users/me/proj")
+  local_mocked_bindings(home_dir = function() "C:/Users/me/Documents")
+  expect_equal(public_path("C:\\Users\\me\\proj\\fixtures\\basic"), "fixtures/basic")
+  expect_equal(public_path("C:\\Users\\me\\Documents/R_projects/myapp"), "myapp")
+  expect_equal(public_path("D:/data/app"), "app")
+  expect_equal(scrub_strings("at C:\\Users\\me\\Documents\\R\\x and C:/Users/me/Documents/y"), "at ~\\R\\x and ~/y")
+  expect_true("C:\\\\Users\\\\me\\\\Documents" %in% home_needles())
+})
