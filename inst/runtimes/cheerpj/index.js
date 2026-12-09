@@ -182,7 +182,7 @@ export default {
       const out = JSON.parse(
         await RJ.call(msg.kind, msg.cls ?? null, msg.target || 0, msg.name ?? null, msg.args || "[]", !!msg.keep, msg.release || ""),
       );
-      if (!out.ok) throw new Error(out.error);
+      if (!out.ok) throw Object.assign(new Error(out.error), { ex: out.ex });
       return out.value;
     });
   },

@@ -54,6 +54,8 @@ switch(
     #| description: Port to listen on.
     #| short: p
     port <- 8008L
-    shinystatic::serve(if (is.null(site)) "site" else site, port = port)
+    #| description: Path to serve the site under, e.g. /myrepo/ as on GitHub Pages.
+    base <- "/"
+    shinystatic::serve(if (is.null(site)) "site" else site, port = port, base = base)
   }
 )

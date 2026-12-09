@@ -1,0 +1,56 @@
+# Exports every app in e2e/apps into one static site, then opens each in Chrome
+# and checks what the app reports: base R and local packages, Java (rJava, RJDBC,
+# xlsx), Python (reticulate) and JavaScript (V8).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+name: e2e
+
+permissions: read-all
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: local::.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Cache shinylive and the runtimes' downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/shinylive
+            ~/.cache/R/shinylive
+            ~/.cache/R/shinystatic
+          key: e2e-${{ runner.os }}-${{ hashFiles('DESCRIPTION', 'R/**') }}
+          restore-keys: e2e-${{ runner.os }}-
+      - name: Export the e2e apps
+        run: Rscript e2e/run.R e2e/site
+      - name: Check them in Chrome
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          node check.mjs site --timeout 300
+      - name: Check under a subpath, as GitHub Pages serves a project site
+        working-directory: e2e
+        run: node check.mjs site basic rjava-hello reticulate-hello --base /shinystatic/
+      - name: Keep the site when it fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-site
+          path: e2e/site
+          retention-days: 7

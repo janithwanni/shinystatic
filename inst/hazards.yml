@@ -12,6 +12,9 @@ packages:
     severity: block
     reason: "Needs a Python installation; webR has none. The build runs it on Pyodide through the reticulate shim (`runtimes: reticulate:`)."
     check: reticulate::py_eval("1+1")
+  rmapshaper:
+    severity: block
+    reason: "mapshaper returns its results asynchronously. The real V8 runs pending JavaScript jobs after each call, but in the browser R holds the worker, so the V8 shim cannot wait for them (verified 2026-12-10 in Chrome)."
   callr:
     severity: block
     reason: Starts R subprocesses; webR cannot spawn processes.
@@ -114,9 +117,10 @@ patterns:
     reason: Multi-process future plans fail in the browser unless they fall back to sequential.
     autofix: future-plan
   - id: db-connect
-    regex: 'dbConnect\s*\((?!\s*(RSQLite::)?SQLite\s*\(|\s*(duckdb::)?duckdb\s*\()'
+    # Embedded JDBC databases (H2, HSQLDB, Derby, SQLite) run inside the JVM in the page.
+    regex: 'dbConnect\s*\((?!\s*(RSQLite::)?SQLite\s*\(|\s*(duckdb::)?duckdb\s*\(|[^)]*["'']jdbc:(h2:(?!tcp:|ssl:)|hsqldb:(mem|file|res):|derby:(?!//)|sqlite:))'
     severity: warn
-    reason: Only in-browser databases (duckdb on bundled data) work; server databases cannot be reached.
+    reason: Only in-browser databases (SQLite, duckdb, or an embedded JDBC database such as H2) work; server databases cannot be reached.
   - id: pool
     regex: '\b(pool::)?dbPool\s*\('
     severity: warn

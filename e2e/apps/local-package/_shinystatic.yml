@@ -1,0 +1,4 @@
+# xpkg is not on CRAN or the WebAssembly repos: the build installs it from its
+# folder (relative to this app) and ships the installed copy, whatever R
+# version installed it.
+install: [local::../../pkgs/xpkg]

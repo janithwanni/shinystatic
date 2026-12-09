@@ -11,6 +11,8 @@
 
 .STATE <- new.env(parent = emptyenv())
 .STATE$release <- integer()
+.STATE$pushed <- new.env(parent = emptyenv())
+.STATE$watch <- new.env(parent = emptyenv())
 
 # The page's JVM endpoint. The boot step in shinylive.js sets it from the page
 # before app.R runs (window.__shinystaticJvm.url).
@@ -58,20 +60,21 @@
   res <- .post(as.character(jsonlite::toJSON(msg, auto_unbox = TRUE, null = "null", digits = NA)))
   if (res$status != 200 && !nzchar(res$body)) stop("rJava (shim): the JVM request failed (HTTP ", res$status, ")", call. = FALSE)
   out <- jsonlite::fromJSON(res$body, simplifyVector = FALSE)
-  if (!isTRUE(out$ok)) .java_error(out$error %||% "the JVM call failed")
+  if (!isTRUE(out$ok)) .java_error(out$error %||% "the JVM call failed", out$ex)
   out$value
 }
 
 # A Java exception as rJava raises it: the message is "<class>: <text>", and the
 # condition carries the exception's simple class names, so tryCatch(...,
 # IllegalArgumentException = ...) works as with rJava.
-.java_error <- function(text) {
+.java_error <- function(text, ex = NULL) {
   cls <- sub(":.*$", "", sub(" <- .*$", "", text))
   simple <- sub("^.*[.$]", "", cls)
   classes <- unique(c(if (grepl("^[A-Za-z_$][A-Za-z0-9_$.]*$", cls)) simple,
                       if (grepl("Exception$", simple)) "Exception",
                       if (grepl("Error$", simple)) "Error", "Throwable", "error", "condition"))
-  stop(structure(class = classes, list(message = text, call = NULL)))
+  jobj <- if (inherits(ex, "jobjRef")) ex else if (!is.null(ex)) .jref(as.integer(ex$ref), ex$c) else NULL
+  stop(structure(class = classes, list(message = text, call = NULL, jobj = jobj)))
 }
 
 # Boot check for the build's _gallery_boot.R: "ready", "pending" or "error: ...".
@@ -85,12 +88,16 @@
 }
 
 .call <- function(kind, cls = NULL, target = 0L, name = NULL, args = list(), keep = FALSE) {
+  runs_java <- kind %in% c("new", "static", "invoke", "set", "sset")
+  if (runs_java) args <- .map_paths(args)
   typed <- lapply(args, .arg)
   call <- list(kind = kind, cls = cls, target = target, name = name,
                args = as.character(jsonlite::toJSON(unname(typed), auto_unbox = TRUE, null = "null", digits = NA)),
                keep = keep, release = paste(.STATE$release, collapse = ","))
   .STATE$release <- integer()
-  .op(list(op = "call", call = call))
+  value <- .op(list(op = "call", call = call))
+  if (runs_java) .sync_files()
+  value
 }
 
 `%||%` <- function(a, b) if (is.null(a)) b else a

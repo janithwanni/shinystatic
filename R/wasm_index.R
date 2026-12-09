@@ -51,9 +51,8 @@ shinylive_assets_version <- function(cfg = read_config()) {
 }
 
 shinylive_assets_dir <- function(cfg = read_config()) {
-  v <- shinylive_assets_version(cfg)
-  shinylive::assets_ensure(version = v)
-  file.path(shinylive:::assets_cache_dir(), paste0("shinylive-", v))
+  # assets_ensure() downloads the assets if needed and returns their folder.
+  as.character(shinylive::assets_ensure(version = shinylive_assets_version(cfg)))
 }
 
 # Runtime dependencies of one package from an index (Depends + Imports; LinkingTo is
@@ -127,10 +126,26 @@ local_build_info <- function(pkg, cfg = read_config()) {
   }
   built <- if ("Built" %in% colnames(desc)) unname(desc[1, "Built"]) else ""
   built_minor <- sub("^R ([0-9]+\\.[0-9]+).*$", "\\1", built)
-  if (!identical(built_minor, cfg$r_minor)) {
-    return(list(ok = FALSE, why = sprintf("it was installed for R %s, but webR runs R %s", built_minor, cfg$r_minor)))
-  }
-  list(ok = TRUE, kind = "pure-r", version = unname(desc[1, "Version"]), deps = desc_deps(desc), path = path)
+  fit <- r_version_fit(built_minor, cfg$r_minor)
+  if (!fit$ok) return(list(ok = FALSE, why = fit$why))
+  list(ok = TRUE, kind = "pure-r", version = unname(desc[1, "Version"]), deps = desc_deps(desc), path = path,
+       built_r = built_minor, note = fit$note, newer = fit$newer)
+}
+
+# Whether a pure-R package installed under R `built` (major.minor) loads in
+# webR's R `webr`. Its installed form (lazy-load database, serialized S4 and R6
+# metadata, byte code) carries across R 4.x: a package installed under R 4.1,
+# 4.3, 4.5 and 4.6.2 loaded and ran in webR's R 4.6 (dev/rversions/ in the
+# source repository). R refuses packages built before R 4.0. One built under a
+# newer R loads too, with a warning, but may call functions webR's R lacks.
+r_version_fit <- function(built, webr) {
+  if (!grepl("^[0-9]+\\.[0-9]+$", built)) return(list(ok = FALSE, why = "its DESCRIPTION has no Built: field (it was not installed by R)"))
+  b <- as.integer(strsplit(built, ".", fixed = TRUE)[[1]])
+  w <- as.integer(strsplit(webr, ".", fixed = TRUE)[[1]])
+  if (b[1] != w[1]) return(list(ok = FALSE, why = sprintf("it was installed for R %s, and webR runs R %s (a different major version)", built, webr)))
+  if (b[2] == w[2]) return(list(ok = TRUE))
+  newer <- b[2] > w[2]
+  list(ok = TRUE, newer = newer, note = sprintf("installed under R %s; webR runs R %s", built, webr))
 }
 
 # Depends + Imports of a read.dcf() DESCRIPTION, without versions or R itself.

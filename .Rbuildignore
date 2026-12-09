@@ -1,3 +1,4 @@
 ^\.Rbuildignore$
 ^README\.Rmd$
-^exec$
+^e2e$
+^\.github$

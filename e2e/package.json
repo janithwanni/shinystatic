@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Browser checks for apps exported by shinystatic (node e2e/check.mjs)",
+  "dependencies": {
+    "playwright-core": "1.65.2"
+  }
+}

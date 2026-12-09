@@ -1,0 +1,5 @@
+export(add, Counter, shape_area, ext_lines, hidden_value, lazy_sum, loaded_at)
+exportClasses(Square)
+exportMethods(area)
+import(methods)
+importFrom(R6, R6Class)

@@ -21,7 +21,8 @@ public class RJ {
     static final Map<Integer, Object> handles = new HashMap<>();
     static int next = 0;
 
-    /** One call from R. kind: new | static | invoke | field | sfield | class | member | release.
+    /** One call from R. kind: new | static | invoke | field | sfield | set | sset | class |
+     *  member | instanceof | reflect | value | putfile | sync | release.
      *  target: a handle id (0 for none). release: handle ids R has let go of,
      *  comma-separated. Returns {"ok":true,"value":<typed>} or
      *  {"ok":false,"error":"<class>: <message>"}; never throws. */
@@ -50,13 +51,84 @@ public class RJ {
                 case "sfield": value = field(load(cls), null, name); break;
                 case "class": value = load(cls); break;
                 case "member": value = member(t != null ? t.getClass() : load(cls), name, t == null); break;
+                case "set":
+                    if (t == null) throw new NullPointerException("field " + name + " set on a null reference");
+                    setField(t.getClass(), t, name, args[0]);
+                    value = null;
+                    break;
+                case "sset": setField(load(cls), null, name, args[0]); value = null; break;
+                case "instanceof": value = t != null && load(cls).isInstance(t); break;
+                case "reflect": value = reflect(t instanceof Class ? (Class<?>) t : t != null ? t.getClass() : load(cls), name); break;
+                case "value": value = t; break;
+                case "putfile": value = putFile(name, args.length > 0 ? (String) args[0] : null); break;
+                case "sync": value = sync(args); break;
                 default: throw new IllegalArgumentException("unknown call kind " + kind);
             }
             return "{\"ok\":true,\"value\":" + encode(value, keep) + "}";
         } catch (Throwable e) {
             Throwable c = e instanceof InvocationTargetException && e.getCause() != null ? e.getCause() : e;
-            return "{\"ok\":false,\"error\":" + quote(describe(c)) + "}";
+            // The exception stays here as a handle, as rJava's .jgetEx() and the
+            // condition's $jobj give it to R.
+            int id = ++next;
+            handles.put(id, c);
+            return "{\"ok\":false,\"error\":" + quote(describe(c)) + ",\"ex\":{\"t\":\"obj\",\"c\":"
+                + quote(c.getClass().getName()) + ",\"ref\":" + id + "}}";
         }
+    }
+
+    static void setField(Class<?> c, Object target, String name, Object v) throws Throwable {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            try {
+                Field f = k.getDeclaredField(name);
+                f.setAccessible(true);
+                f.set(target, convert(f.getType(), v));
+                return;
+            } catch (NoSuchFieldException e) { /* look further up */ }
+        }
+        throw new NoSuchFieldException(name + " in " + c.getName());
+    }
+
+    /** .jmethods(), .jconstructors(), .jfields(): the public members, as rJava lists them. */
+    static String[] reflect(Class<?> c, String what) {
+        Object[] m = "methods".equals(what) ? c.getMethods()
+                   : "constructors".equals(what) ? c.getConstructors() : c.getFields();
+        String[] out = new String[m.length];
+        for (int i = 0; i < m.length; i++) out[i] = m[i].toString();
+        return out;
+    }
+
+    // ---- files shared with R ------------------------------------------------
+    //
+    // R and Java see different file systems in the page, so the shim copies a file
+    // R names into /files/r/<R path> before Java opens it (putfile), and copies
+    // back what Java wrote there (sync).
+
+    /** Writes base64 content to path; with no content, makes the folder and
+     *  removes a stale file (Java's /files outlives the page). */
+    static Object putFile(String path, String b64) throws Throwable {
+        java.io.File f = new java.io.File(path);
+        if (f.getParentFile() != null) f.getParentFile().mkdirs();
+        if (b64 == null) { f.delete(); return null; }
+        try (java.io.OutputStream out = new java.io.FileOutputStream(f)) {
+            out.write(java.util.Base64.getMimeDecoder().decode(b64));
+        }
+        return f.length() + "\t" + f.lastModified();
+    }
+
+    /** args: "path\tlength\tmtime" as R last saw each file. Returns, flat, the
+     *  path, length, mtime and base64 content of each file that changed. */
+    static String[] sync(Object[] args) throws Throwable {
+        List<String> out = new ArrayList<>();
+        for (Object a : args) {
+            String[] p = ((String) a).split("\t");
+            java.io.File f = new java.io.File(p[0]);
+            if (!f.isFile()) continue;
+            String len = Long.toString(f.length()), mt = Long.toString(f.lastModified());
+            if (p.length > 2 && len.equals(p[1]) && mt.equals(p[2])) continue;
+            byte[] data = java.nio.file.Files.readAllBytes(f.toPath());
+            out.add(p[0]); out.add(len); out.add(mt); out.add(java.util.Base64.getEncoder().encodeToString(data));
+        }
+        return out.toArray(new String[0]);
     }
 
     public static int handleCount() { return handles.size(); }
@@ -196,12 +268,13 @@ public class RJ {
         if (v == null) return p.isPrimitive() ? -1 : 1;
         Class<?> c = v.getClass();
         if (p.isPrimitive()) {
-            if (p == int.class) return c == Integer.class ? 0 : integral(v) ? 4 : -1;
-            if (p == double.class) return c == Double.class ? 0 : c == Integer.class || c == Float.class ? 2 : -1;
+            if (p == int.class) return c == Integer.class ? 0 : c == Short.class || c == Byte.class ? 2 : integral(v) ? 4 : -1;
+            if (p == double.class) return c == Double.class ? 0 : c == Integer.class || c == Float.class || c == Long.class ? 2 : -1;
             if (p == boolean.class) return c == Boolean.class ? 0 : -1;
             if (p == long.class) return c == Long.class ? 0 : c == Integer.class ? 1 : integral(v) ? 4 : -1;
-            if (p == float.class) return c == Double.class || c == Float.class ? 1 : c == Integer.class ? 3 : -1;
-            if (p == short.class || p == byte.class) return c == Integer.class ? 3 : integral(v) ? 5 : -1;
+            if (p == float.class) return c == Float.class ? 0 : c == Double.class ? 1 : c == Integer.class ? 3 : -1;
+            if (p == short.class) return c == Short.class ? 0 : c == Byte.class ? 2 : c == Integer.class ? 3 : integral(v) ? 5 : -1;
+            if (p == byte.class) return c == Byte.class ? 0 : c == Integer.class ? 3 : integral(v) ? 5 : -1;
             if (p == char.class) return c == String.class && ((String) v).length() == 1 ? 1 : c == Character.class ? 0 : -1;
             return -1;
         }
@@ -365,6 +438,13 @@ public class RJ {
             case "J": return ((Number) v).longValue();
             case "Z": return v;
             case "S": return v;
+            case "F": return (float) num(v);
+            case "T": return ((Number) v).shortValue();
+            case "B": return ((Number) v).byteValue();
+            case "C": return v instanceof String ? (Object) ((String) v).charAt(0) : (Object) (char) ((Number) v).intValue();
+            case "[T": { List<?> l = (List<?>) v; short[] r = new short[l.size()]; for (int i = 0; i < r.length; i++) r[i] = ((Number) l.get(i)).shortValue(); return r; }
+            case "[B": { List<?> l = (List<?>) v; byte[] r = new byte[l.size()]; for (int i = 0; i < r.length; i++) r[i] = ((Number) l.get(i)).byteValue(); return r; }
+            case "[C": { List<?> l = (List<?>) v; char[] r = new char[l.size()]; for (int i = 0; i < r.length; i++) { Object x = l.get(i); r[i] = x instanceof String ? ((String) x).charAt(0) : (char) ((Number) x).intValue(); } return r; }
             case "[D": { List<?> l = (List<?>) v; double[] r = new double[l.size()]; for (int i = 0; i < r.length; i++) r[i] = num(l.get(i)); return r; }
             case "[F": { List<?> l = (List<?>) v; float[] r = new float[l.size()]; for (int i = 0; i < r.length; i++) r[i] = (float) num(l.get(i)); return r; }
             case "[I": { List<?> l = (List<?>) v; int[] r = new int[l.size()]; for (int i = 0; i < r.length; i++) r[i] = ((Number) l.get(i)).intValue(); return r; }

@@ -147,7 +147,13 @@ assess_app <- function(app, staged, cfg = read_config(), db = wasm_index(cfg),
     if (isTRUE(local[[p]]$shim)) next  # reported below, with its backend
     add("info", paste0("local-build:", p), if (identical(local[[p]]$kind, "wasm-build"))
       sprintf("%s has compiled code and no WebAssembly build on the repos, so it was built from its source with rwasm (%s)", p, local[[p]]$version)
-    else sprintf("%s has no WebAssembly build, so the pure-R package installed locally (%s) is shipped instead", p, local[[p]]$version))
+    else sprintf("%s has no WebAssembly build, so the pure-R package installed locally (%s) is shipped instead%s", p, local[[p]]$version,
+                 if (!is.null(local[[p]]$note)) paste0(" (", local[[p]]$note, ")") else ""))
+    if (isTRUE(local[[p]]$newer)) {
+      add("warn", paste0("local-build:newer-r:", p),
+          sprintf("%s was installed under R %s, newer than webR's R %s", p, local[[p]]$built_r, cfg$r_minor),
+          "It loads, but any of its code that calls functions added after webR's R version fails in the browser")
+    }
   }
   for (r in runs) {
     if (!isTRUE(r$shim_ok)) {

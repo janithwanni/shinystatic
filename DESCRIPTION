@@ -13,7 +13,7 @@ Description: Exports Shiny apps as static sites that run entirely in the
     and why. Command line: 'rx shinystatic export myapp -o site'.
 License: MIT + file LICENSE
 Encoding: UTF-8
-Depends: R (>= 4.1)
+Depends: R (>= 4.2)
 Imports:
     cli,
     htmltools,

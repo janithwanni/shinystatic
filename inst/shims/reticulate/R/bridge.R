@@ -72,7 +72,7 @@
     call. = FALSE)
   }
   json <- as.character(jsonlite::toJSON(payload, auto_unbox = TRUE, null = "null", na = "null", digits = NA))
-  out <- jsonlite::fromJSON(.js(sprintf("globalThis.__galleryPy.op(%s, %s)", .q(op), .q(json))),
+  out <- jsonlite::fromJSON(.js(sprintf("globalThis.__galleryPy.op(%s, %s, %s)", .q(op), .q(json), .q(getwd()))),
                             simplifyVector = FALSE)
   if (!is.null(out$out)) cat(out$out)
   if (!is.null(out$error)) {

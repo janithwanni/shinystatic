@@ -87,14 +87,75 @@ assess <- function(app = ".") {
 #' shinylive needs a service worker, which browsers allow on https and on
 #' localhost only, so open the printed localhost address.
 #'
+#' It answers HTTP range requests, as static hosts do: CheerpJ (rJava) reads
+#' jars by range.
+#'
 #' @param dest The site folder.
 #' @param port Port to listen on.
+#' @param base The path the site is served under. Use `"/<repo>/"` to try a
+#'   site the way GitHub Pages serves a project site.
 #' @export
-serve <- function(dest = "site", port = 8008) {
-  if (!requireNamespace("httpuv", quietly = TRUE)) stop("serve() needs the httpuv package")
+serve <- function(dest = "site", port = 8008, base = "/") {
   dest <- normalizePath(dest, mustWork = TRUE)
-  cli::cli_alert_success("Serving {dest} at {.url http://localhost:{port}/} (Ctrl-C to stop)")
-  httpuv::runStaticServer(dest, port = port, background = FALSE, browse = interactive())
+  prefix <- url_prefix(base)
+  server <- httpuv::startServer("127.0.0.1", port, list(call = function(req) static_response(dest, prefix, req)))
+  on.exit(httpuv::stopServer(server))
+  url <- sprintf("http://localhost:%d%s/", port, prefix)
+  cli::cli_alert_success("Serving {dest} at {.url {url}} (Ctrl-C to stop)")
+  if (interactive()) utils::browseURL(url)
+  repeat httpuv::service(1000)
+}
+
+url_prefix <- function(base) {
+  b <- gsub("^/+|/+$", "", base %||% "")
+  if (nzchar(b)) paste0("/", b) else ""
+}
+
+MIME_TYPES <- c(
+  html = "text/html; charset=utf-8", js = "text/javascript", mjs = "text/javascript",
+  css = "text/css", json = "application/json", wasm = "application/wasm",
+  svg = "image/svg+xml", png = "image/png", jpg = "image/jpeg", ico = "image/x-icon",
+  woff2 = "font/woff2", woff = "font/woff", ttf = "font/ttf", txt = "text/plain",
+  py = "text/plain", R = "text/plain", csv = "text/csv", xml = "application/xml",
+  jar = "application/java-archive", tgz = "application/gzip", gz = "application/gzip",
+  zip = "application/zip", data = "application/octet-stream"
+)
+
+# One request to the static server in serve(): a file of `root`, by range when asked.
+static_response <- function(root, prefix, req) {
+  text <- function(status, body = "", headers = list()) list(status = status, headers = c(list("Content-Type" = "text/plain"), headers), body = body)
+  path <- utils::URLdecode(req$PATH_INFO %||% "/")
+  if (nzchar(prefix)) {
+    if (path != prefix && !startsWith(path, paste0(prefix, "/"))) return(text(404L, "Not found"))
+    path <- substring(path, nchar(prefix) + 1)
+  }
+  if (!nzchar(path)) path <- "/"
+  if (grepl("(^|/)\\.\\.(/|$)", path)) return(text(403L, "Forbidden"))
+  rel <- gsub("^/+|/+$", "", path)
+  file <- if (nzchar(rel)) file.path(root, rel) else root
+  if (dir.exists(file)) {
+    # app/ and app differ for the page's relative links.
+    if (!endsWith(path, "/")) return(text(301L, "", list(Location = paste0(prefix, path, "/"))))
+    file <- file.path(file, "index.html")
+  }
+  if (!file.exists(file) || dir.exists(file)) return(text(404L, "Not found"))
+  type <- unname(MIME_TYPES[tools::file_ext(file)])
+  if (is.na(type)) type <- "application/octet-stream"
+  size <- file.size(file)
+  headers <- list("Content-Type" = type, "Accept-Ranges" = "bytes", "Cache-Control" = "no-cache")
+  range <- req$HTTP_RANGE %||% ""
+  m <- regmatches(range, regexec("^bytes=([0-9]*)-([0-9]*)$", range))[[1]]
+  if (length(m) && nzchar(paste0(m[2], m[3]))) {
+    start <- if (nzchar(m[2])) as.numeric(m[2]) else max(0, size - as.numeric(m[3]))
+    end <- if (nzchar(m[2]) && nzchar(m[3])) min(as.numeric(m[3]), size - 1) else size - 1
+    if (start >= size || start > end) return(text(416L, "", list("Content-Range" = sprintf("bytes */%.0f", size))))
+    con <- file(file, "rb")
+    on.exit(close(con))
+    seek(con, start)
+    body <- readBin(con, "raw", end - start + 1)
+    return(list(status = 206L, headers = c(headers, list("Content-Range" = sprintf("bytes %.0f-%.0f/%.0f", start, end, size))), body = body))
+  }
+  list(status = 200L, headers = headers, body = c(file = file))
 }
 
 # An app folder and its _shinystatic.yml as the build expects an app: the same

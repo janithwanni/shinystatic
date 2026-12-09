@@ -56,7 +56,8 @@ self.onmessage = (e) => {
       const msg = m.data;
       answer(msg).then(
         (value) => port.postMessage({ id: msg.id, ok: true, value }),
-        (err) => port.postMessage({ id: msg.id, ok: false, error: text(err) }),
+        // ex: the Java exception, kept as a handle (RJ.java), for .jgetEx() and $jobj.
+        (err) => port.postMessage({ id: msg.id, ok: false, error: text(err), ex: err?.ex ?? null }),
       );
     };
   }

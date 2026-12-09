@@ -40,3 +40,17 @@ test_that("assess does not build without the build option, and says how to", {
   expect_false(info$ok)
   expect_match(info$why, "compiled code")
 })
+
+test_that("pure-R packages installed under any R 4.x ship; newer than webR is flagged", {
+  expect_true(r_version_fit("4.6", "4.6")$ok)
+  expect_null(r_version_fit("4.6", "4.6")$note)
+  old <- r_version_fit("4.1", "4.6")
+  expect_true(old$ok)
+  expect_false(old$newer)
+  expect_match(old$note, "R 4.1")
+  new <- r_version_fit("4.7", "4.6")
+  expect_true(new$ok)
+  expect_true(new$newer)
+  expect_false(r_version_fit("3.6", "4.6")$ok)
+  expect_false(r_version_fit("", "4.6")$ok)
+})

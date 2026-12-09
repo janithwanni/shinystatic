@@ -61,12 +61,24 @@ shinystatic::export("myapp", dest = "site")
 shinystatic::serve("site")
 ```
 
-Upload the `site` folder to any static host that serves it over https.
+Upload the `site` folder to any static host that serves it over https
+(GitHub Pages, Cloudflare Pages, Netlify, S3). Apps that use rJava need a host
+that answers HTTP range requests, which these all do. To try a site the way
+GitHub Pages serves a project site, under `/<repo>/`:
+
+```r
+shinystatic::serve("site", base = "/myrepo/")
+```
 
 ## What you need
 
-- **R 4.1 or later.** Packages are installed into the build's own library,
-  not into yours (see [Settings](#settings)).
+- **R 4.2 or later** (the floor of shinystatic's own dependencies). The page
+  runs webR's R (4.6) whatever R builds it. Packages that have no WebAssembly
+  build are shipped as your R installed them, and pure-R packages installed
+  under another R 4.x load in webR. The
+  export warns when your R is newer than webR's, because a package built there
+  may use functions that webR's R lacks. Packages are installed into the
+  build's own library, not into yours (see [Settings](#settings)).
 - **git** (recommended). Inside a git repository, only the files git would
   commit are shipped.
 - **Node.js, npm and Google Chrome** (optional). They are used for the native
@@ -105,7 +117,7 @@ id: my-app              # the folder name in the site (default: from the app's f
 title: My app
 
 install:                # packages to install before the build, as pak refs
-  - local::~/R/mypkg
+  - local::../mypkg       # relative to the app's folder
   - me/helperpkg@v2
 
 files:
@@ -156,14 +168,24 @@ J("java.lang.Math")$max(2, 7)
 - **Supported calls.** The JVM is OpenJDK running on CheerpJ, and loads the
   same jars as on your desktop. The shim covers `.jinit`, `.jnew`, `.jcall`,
   `.jfield`, `.jarray`, `.jevalArray`, `.jcast`, `.jnull`, `J()`, `$` on
-  objects and classes, `.jpackage` and `.jaddClassPath`. Java exceptions
-  become R errors, with the exception's class name in the error's class.
+  objects and classes (reading and assigning fields), `.jpackage`,
+  `.jaddClassPath`, `.jsimplify`, `%instanceof%`, `.jmethods`,
+  `.jconstructors`, `.jfields`, `.jfindClass`, `.jcheck`, `.jgetEx`,
+  `.jthrow`, and the typed wrappers `.jfloat`, `.jlong`, `.jbyte`, `.jshort`
+  and `.jchar`. Raw vectors become `byte[]`, rectangular Java arrays become
+  matrices, and `jobjRef` is an S4 class, so packages such as RJDBC and xlsx
+  work. Java exceptions become R errors, with the exception's class name in
+  the error's class and the exception itself in `e$jobj`.
 - **Jars.** They are found for you: the `java/` folder of every package that
   uses rJava, and any `.jar` path in the app's code. They are served next to
   the app and put on the class path. Jars over the per-file limit are split.
-- **Files Java reads.** List them under `runtimes: rJava: options: java_files:`,
-  mapping the app's path to a path in the JVM. `/files/...` is writable, for
-  libraries that write lock files or caches.
+- **Files R and Java share.** A file path passed to Java is copied into the
+  JVM, and a file Java writes there is copied back to R after the call. So
+  `xlsx::write.xlsx(df, "out.xlsx")` and reading it back both work. To place
+  files in the JVM yourself, list them under
+  `runtimes: rJava: options: java_files:`, mapping the app's path to a path in
+  the JVM. `/files/...` is writable, for libraries that write lock files or
+  caches.
 - **Start-up.** The JVM starts while webR loads. Its first call takes about
   15 to 30 seconds on a laptop.
 - **Not supported.** Native libraries (JNI), sockets, processes, and file
@@ -192,6 +214,11 @@ source_python("stats.py")
   work. `py_install()` and `pip` cannot run in the page.
 - **Self-hosted.** Python and its packages are copied from the shinylive
   assets and served with the app.
+- **Plots.** matplotlib draws with its Agg backend, so save figures to files
+  (`plt$savefig("plot.png")`) and show them with `renderImage()`.
+- **Files.** Python sees R's files: R's home folder and `/tmp` are shared,
+  and Python's working directory follows R's. A CSV R writes can be read by
+  pandas, and the other way round.
 - **Not supported.** R functions cannot be passed to Python.
 
 ### V8: the browser's JavaScript engine
@@ -206,7 +233,11 @@ ctx$get("x")
   page, which shinylive pages are not. So the shim runs the JavaScript on the
   webR worker's own engine.
 - **Not supported.** All contexts share one global scope. `await = TRUE`,
-  raw vectors and the console are also unsupported.
+  raw vectors and the console are also unsupported. JavaScript that finishes
+  in a later job (a Promise or callback) has not finished when R reads the
+  result: the real V8 runs those jobs after each call, but in the browser R
+  holds the worker until it is done. `rmapshaper` works this way, so
+  `assess` reports it.
 
 ## Settings
 
@@ -241,3 +272,23 @@ build time with `prebuild:`, or replace a server-only function with
 Each release pins the shinylive R package (0.5.0), its web assets (0.10.12),
 webR (0.6.0, R 4.6), CheerpJ 5.0 and Pyodide 0.27.7. The patches to
 shinylive's JavaScript are checked against those versions.
+
+## Tests
+
+`tests/` holds the unit tests. `e2e/` exports a set of apps covering base R,
+a local package, rJava (with RJDBC and xlsx), reticulate and V8 into one site,
+then opens each in Chrome and checks what the app reports:
+
+```sh
+Rscript e2e/run.R e2e/site
+cd e2e && npm install && node check.mjs site
+node check.mjs site --base /myrepo/                         # under a subpath
+node check.mjs site --url http://localhost:8008/myrepo/      # another server
+node debug.mjs site rjava-hello                             # one app's console
+```
+
+The apps are exported from a copy outside the repository, because inside a
+git repository shinystatic ships only what git would commit.
+
+Both run in CI: `R CMD check` on Linux, macOS and Windows across R 4.2 to
+R-devel, and the e2e suite on Linux.

@@ -17,9 +17,14 @@ install_app_packages <- function(assessment, builtin) {
   todo <- need[!have]
   if (length(todo)) {
     log_step("Installing ", paste(todo, collapse = ", "), " into the project library")
-    pak::pkg_install(todo, lib = project_lib(), ask = FALSE, upgrade = FALSE)
+    # pak installs all or none; when one ref fails (not on CRAN), install the
+    # rest one by one so that one alone is reported missing.
+    ok <- tryCatch({ pak::pkg_install(todo, lib = project_lib(), ask = FALSE, upgrade = FALSE); TRUE },
+                   error = function(e) FALSE)
+    if (!ok) for (p in todo) tryCatch(pak::pkg_install(p, lib = project_lib(), ask = FALSE, upgrade = FALSE),
+                                      error = function(e) log_warn("Could not install ", p, ": ", conditionMessage(e)))
   }
-  invisible(todo)
+  invisible(todo[vapply(todo, function(p) nzchar(system.file(package = p, lib.loc = project_lib())), logical(1))])
 }
 
 export_app <- function(app, staged, cfg = read_config(), local_builds = character()) {
@@ -284,8 +289,8 @@ boot_patch <- function() {
             for (;;) {
               let s;
               try { s = await webRProxy.webR.evalRString(boot); } catch (e) { s = "error: " + ((e && e.message) || e); }
-              if (s !== "pending") { if (s !== "ready") console.error("shiny-gallery: runtime boot: " + s); break; }
-              if (Date.now() - t0 > 300000) { console.error("shiny-gallery: runtime boot timed out"); break; }
+              if (s !== "pending") { if (s !== "ready") console.error("shinystatic: runtime boot: " + s); break; }
+              if (Date.now() - t0 > 300000) { console.error("shinystatic: runtime boot timed out"); break; }
               await new Promise((r) => setTimeout(r, 100));
             }
           }

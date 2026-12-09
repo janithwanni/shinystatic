@@ -4,14 +4,21 @@
 \alias{serve}
 \title{Serve an exported site locally}
 \usage{
-serve(dest = "site", port = 8008)
+serve(dest = "site", port = 8008, base = "/")
 }
 \arguments{
 \item{dest}{The site folder.}
 
 \item{port}{Port to listen on.}
+
+\item{base}{The path the site is served under. Use `"/<repo>/"` to try a
+site the way GitHub Pages serves a project site.}
 }
 \description{
 shinylive needs a service worker, which browsers allow on https and on
 localhost only, so open the printed localhost address.
+}
+\details{
+It answers HTTP range requests, as static hosts do: CheerpJ (rJava) reads
+jars by range.
 }

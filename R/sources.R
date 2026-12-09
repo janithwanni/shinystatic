@@ -97,7 +97,7 @@ stage_app <- function(app, cfg = read_config()) {
   # Extra packages to install before assessing, e.g. a GitHub-only dependency:
   #   install: [owner/pkg@v1.2, local::~/R/mypkg]
   # Pure-R ones without a WebAssembly build are then shipped as local builds.
-  todo <- setdiff(unlist(app$install), .installed_this_run$refs)
+  todo <- setdiff(resolve_install_refs(unlist(app$install)), .installed_this_run$refs)
   if (length(todo)) {
     log_step("Installing ", paste(todo, collapse = ", "), " into the project library")
     pak::pkg_install(todo, lib = project_lib(), ask = FALSE, upgrade = FALSE)
@@ -316,4 +316,16 @@ remove_hint_block <- function(lines) {
   out <- lines[-(start:end)]
   while (length(out) && !nzchar(out[length(out)])) out <- out[-length(out)]
   out
+}
+
+# `install: [local::../mypkg]` is relative to the app's folder (the base), not to
+# wherever R was started.
+resolve_install_refs <- function(refs) {
+  if (!length(refs)) return(character())
+  vapply(refs, function(r) {
+    if (!startsWith(r, "local::")) return(r)
+    p <- sub("^local::", "", r)
+    if (grepl("^(/|~)", p)) return(r)
+    paste0("local::", normalizePath(file.path(ss_base(), p), mustWork = FALSE))
+  }, character(1), USE.NAMES = FALSE)
 }

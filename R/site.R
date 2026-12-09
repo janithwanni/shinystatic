@@ -20,6 +20,13 @@ build_app <- function(app, cfg = read_config(), cmd = c("build", "assess", "stag
       return(list(id = app$id, status = "staged", problems = list()))
     }
     a <- assess_app(app, staged, cfg, ctx$db, ctx$builtin, ctx$hazards)
+    # A package with no WebAssembly build ships as the pure-R copy installed in the
+    # project library, which is empty on a first build: install the app's packages
+    # and look again. This comes first, because what they depend on (RJDBC > rJava)
+    # decides which runtimes the app needs.
+    if (any(startsWith(vapply(a$problems, `[[`, character(1), "id"), "missing:")) &&
+        length(install_app_packages(a, ctx$builtin)))
+      a <- assess_app(app, staged, cfg, ctx$db, ctx$builtin, ctx$hazards)
     # rJava, reticulate or V8 used without `runtimes:`: turn their shims on.
     extra <- implied_runtimes(a, names(app$runtimes))
     if (length(extra)) {

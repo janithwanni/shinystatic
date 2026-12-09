@@ -1,0 +1,9 @@
+Package: xpkg
+Version: 0.1.0
+Title: Cross-version install test
+Description: Exercises what an installed pure-R package carries.
+Authors@R: person("a", "b", email = "a@example.com", role = c("aut", "cre"))
+License: MIT
+Imports: methods, R6
+ByteCompile: true
+Encoding: UTF-8

@@ -1,0 +1,4 @@
+e2e/site/
+e2e/node_modules/
+e2e/package-lock.json
+e2e/apps/rjdbc-h2/java/h2.jar

@@ -116,3 +116,12 @@ test_that("gallery.yml globs: * stays in a folder, ** crosses folders", {
   expect_equal(glob_match(p, list("data")), c(TRUE, TRUE, FALSE, FALSE))
   expect_equal(glob_match(p, list()), rep(FALSE, 4))
 })
+
+test_that("relative local:: refs in install: resolve against the app's folder", {
+  root <- withr::local_tempdir()
+  dir.create(file.path(root, "apps", "one"), recursive = TRUE); dir.create(file.path(root, "pkgs", "x"), recursive = TRUE)
+  withr::local_options(shinystatic.base = file.path(root, "apps", "one"))
+  expect_equal(resolve_install_refs(c("local::../../pkgs/x", "local::~/R/y", "owner/z", "local::/abs/w")),
+               c(paste0("local::", normalizePath(file.path(root, "pkgs", "x"))), "local::~/R/y", "owner/z", "local::/abs/w"))
+  expect_equal(resolve_install_refs(NULL), character())
+})
