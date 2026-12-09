@@ -30,11 +30,12 @@ strip_r_comments <- function(lines) {
 }
 
 scan_patterns <- function(stage, patterns) {
-  files <- list.files(stage, pattern = "\\.[Rr]$", recursive = TRUE, full.names = TRUE)
+  # Relative names from list.files(): building a regex from `stage` breaks on
+  # Windows paths (backslashes, short names such as RUNNER~1).
+  rels <- list.files(stage, pattern = "\\.[Rr]$", recursive = TRUE)
   hits <- list()
-  for (f in files) {
-    lines <- strip_r_comments(readLines(f, warn = FALSE))
-    rel <- sub(paste0("^", stage, "/?"), "", f)
+  for (rel in rels) {
+    lines <- strip_r_comments(readLines(file.path(stage, rel), warn = FALSE))
     for (p in patterns) {
       at <- grep(p$regex, lines, perl = TRUE)
       if (length(at)) {

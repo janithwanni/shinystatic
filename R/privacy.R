@@ -5,15 +5,23 @@
 #   - DESCRIPTION's Packaged field, where R CMD build records the user name.
 # Local paths stay in reports/assessment.md, which is not deployed.
 
-home_dir <- function() normalizePath(path.expand("~"), mustWork = FALSE)
+home_dir <- function() normalizePath(path.expand("~"), winslash = "/", mustWork = FALSE)
+
+# The home path as it may appear in a file: with either slash, and with escaped
+# backslashes as JSON and deparse() write them.
+home_needles <- function() {
+  f <- path_forms(home_dir())
+  unique(c(f, gsub("\\", "\\\\", f, fixed = TRUE)))
+}
 
 # A path as the public may see it: relative to the project when inside it,
 # otherwise just the folder name.
 public_path <- function(p) {
   if (is.null(p) || !nzchar(p)) return(p)
-  root <- paste0(ss_base(), "/")
+  p <- fwd_slashes(p)
+  root <- paste0(fwd_slashes(ss_base()), "/")
   if (startsWith(p, root)) return(substring(p, nchar(root) + 1))
-  if (grepl("^(/|~)", p)) return(basename(p))
+  if (grepl("^(/|~|[A-Za-z]:/)", p)) return(basename(p))
   p
 }
 
@@ -28,11 +36,10 @@ public_source <- function(src) {
 # Safety net for any other string: project paths become relative, other home
 # paths lose the home part.
 scrub_strings <- function(x) {
-  root <- paste0(ss_base(), "/")
-  home <- home_dir()
   if (is.character(x)) {
-    x <- gsub(root, "", x, fixed = TRUE)
-    return(gsub(home, "~", x, fixed = TRUE))
+    for (root in path_forms(paste0(ss_base(), "/"))) x <- gsub(root, "", x, fixed = TRUE)
+    for (home in path_forms(home_dir())) x <- gsub(home, "~", x, fixed = TRUE)
+    return(x)
   }
   if (is.list(x)) {
     at <- attributes(x)
@@ -46,8 +53,8 @@ scrub_strings <- function(x) {
 # value containing the home path (pak's RemotePkgRef for local installs), and
 # the user name at the end of Packaged ("<date>; <user>").
 scrub_description_fields <- function(fields) {
-  home <- home_dir()
-  fields <- fields[!grepl(home, fields, fixed = TRUE)]
+  has_home <- Reduce(`|`, lapply(path_forms(home_dir()), function(h) grepl(h, fields, fixed = TRUE)))
+  fields <- fields[!has_home]
   if (!is.na(fields["Packaged"])) fields["Packaged"] <- sub(";[^;]*$", "", fields["Packaged"])
   fields
 }
@@ -59,8 +66,8 @@ scrub_package_dir <- function(dir) {
   lines <- readLines(desc_file, warn = FALSE)
   starts <- cumsum(!grepl("^[ \t]", lines))
   blocks <- split(lines, starts)
-  home <- home_dir()
-  keep <- vapply(blocks, function(b) !any(grepl(home, b, fixed = TRUE)), logical(1))
+  homes <- path_forms(home_dir())
+  keep <- vapply(blocks, function(b) !any(vapply(homes, function(h) any(grepl(h, b, fixed = TRUE)), logical(1))), logical(1))
   lines <- unlist(blocks[keep], use.names = FALSE)
   lines <- sub("^(Packaged:[^;]*);[^;]*$", "\\1", lines)
   writeLines(lines, desc_file)
@@ -80,7 +87,7 @@ scrub_package_dir <- function(dir) {
 # DESCRIPTION if Packaged still names a user. The user name is not searched for
 # elsewhere: it may legitimately appear in a maintainer's e-mail address.
 private_hits_in_package <- function(dir) {
-  needles <- home_dir()
+  needles <- home_needles()
   files <- list.files(dir, recursive = TRUE, full.names = TRUE)
   hits <- character()
   for (f in files) {
@@ -103,12 +110,12 @@ private_hits_in_package <- function(dir) {
 
 # Fails the build if any text file under the public site contains the home path.
 check_public_privacy <- function(public_dir) {
-  home <- home_dir()
+  needles <- home_needles()
   text_ext <- "\\.(json|html|js|mjs|css|R|r|txt|md|csv|yml|yaml|svg)$"
   files <- list.files(public_dir, pattern = text_ext, recursive = TRUE, full.names = TRUE)
   bad <- files[vapply(files, function(f) {
     raw <- readBin(f, "raw", file.size(f))
-    length(grepRaw(home, raw, fixed = TRUE)) > 0
+    any(vapply(needles, function(n) length(grepRaw(n, raw, fixed = TRUE)) > 0, logical(1)))
   }, logical(1))]
   if (length(bad)) {
     stop("Local paths would be published in: ", paste(sub(paste0(public_dir, "/"), "", bad, fixed = TRUE), collapse = ", "),

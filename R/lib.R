@@ -29,7 +29,13 @@ ss_work <- function(...) {
   file.path(root, ...)
 }
 
-ss_base <- function() normalizePath(getOption("shinystatic.base") %||% getwd(), mustWork = FALSE)
+ss_base <- function() normalizePath(getOption("shinystatic.base") %||% getwd(), winslash = "/", mustWork = FALSE)
+
+# Paths with forward slashes, as Windows also accepts.
+fwd_slashes <- function(x) gsub("\\", "/", x, fixed = TRUE)
+
+# A path as it may appear in text: with forward slashes and, on Windows, backslashes.
+path_forms <- function(x) unique(c(fwd_slashes(x), gsub("/", "\\", fwd_slashes(x), fixed = TRUE)))
 
 project_lib <- function() {
   lib <- getOption("shinystatic.lib") %||% ss_work("lib")
@@ -53,7 +59,7 @@ resolve_path <- function(p) {
   if (is.null(p)) return(NULL)
   p <- path.expand(p)
   if (!grepl("^(/|[A-Za-z]:)", p)) p <- file.path(ss_base(), p)
-  normalizePath(p, mustWork = FALSE)
+  normalizePath(p, winslash = "/", mustWork = FALSE)
 }
 
 stage_dir <- function(id) ss_work("stage", id)
