@@ -1,0 +1,6 @@
+export(v8)
+export(new_context)
+export(JS)
+export(engine_info)
+S3method(print, V8)
+importFrom(jsonlite, fromJSON, toJSON)

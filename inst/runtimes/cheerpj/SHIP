@@ -1,0 +1,5 @@
+# What the browser needs; the rest (sources, harness, parity, spikes) stays here.
+index.js
+jvm-worker.js
+jvm-host.js
+rj/rj.jar

@@ -1,0 +1,15 @@
+Package: reticulate
+Type: Package
+Title: reticulate for the Browser (shiny-gallery shim)
+Version: 1.47.0
+Authors@R: person("shiny-gallery", role = c("aut", "cre"), email = "noreply@example.com")
+Description: Presents reticulate's API on Python running in the browser
+    (Pyodide, runtimes/pyodide), inside the webR worker. Calls are synchronous,
+    as in reticulate; only starting Python is not, and the gallery waits for it
+    before the app starts. Values convert as reticulate converts them. R
+    callbacks, virtual environments and installing packages at run time are
+    refused with a clear error. It only works inside a shiny-gallery bundle.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends: R (>= 4.0)
+Imports: jsonlite

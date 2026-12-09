@@ -1,0 +1,16 @@
+Package: rJava
+Type: Package
+Title: rJava for the Browser (shim over a JVM in WebAssembly)
+Version: 1.0-16
+Authors@R: person("shiny-gallery", role = c("aut", "cre"), email = "noreply@example.com")
+Description: rJava's API for Shiny apps exported to the browser. Java runs
+    in CheerpJ (a JVM in WebAssembly) in its own worker; each call is one
+    synchronous request answered by the page's service worker, so code
+    written for rJava (ghroute, for example) runs unchanged. Only does
+    anything inside a page built with the cheerpj runtime. Presents rJava's
+    1.0 API level, so packages that declare Imports: rJava (>= 1.0) load.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends: R (>= 4.0)
+Imports: jsonlite
+Suggests: curl

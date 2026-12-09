@@ -1,0 +1,15 @@
+# Defaults for every export. Override any of these with
+# options(shinystatic.config = list(...)) or a YAML file of the same shape.
+# Package binaries are tied to webR's R minor version, and the patches to
+# shinylive's JavaScript to its assets version: change these together.
+r_minor: "4.6"
+shinylive_r: "0.5.0"          # the shinylive R package these patches were written for
+assets_version: null          # shinylive web assets; null = the shinylive R package's default
+wasm_repo: "https://repo.r-wasm.org"
+wasm_build:
+  # Docker image that builds packages with compiled code for WebAssembly (rwasm).
+  # Its tag must match the webR version in the shinylive assets.
+  image: "ghcr.io/r-wasm/webr:v0.6.0"
+limits:
+  max_file_mib: 25            # per-file limit of the host (Cloudflare Pages: 25 MiB)
+  max_files: 20000            # file-count limit of the host (Cloudflare Pages: 20,000)

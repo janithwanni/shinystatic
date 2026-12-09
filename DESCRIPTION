@@ -1,0 +1,39 @@
+Package: shinystatic
+Title: Static Sites from Shiny Apps, Java, Python and V8 Included
+Version: 0.1.0
+Authors@R: person("Janith Wanniarachchi", role = c("aut", "cre"), email = "janithcwanni@gmail.com")
+Description: Exports Shiny apps as static sites that run entirely in the
+    browser, on shinylive and webR. Beyond what shinylive does, it ships
+    packages with no WebAssembly build (pure-R, local, GitHub and, with
+    Docker, compiled ones), serves large data files on demand and splits
+    files over a host's size limit, and runs apps that use 'rJava',
+    'reticulate' or 'V8' unchanged, through runtimes in the page: a JVM in
+    WebAssembly ('CheerpJ'), Python ('Pyodide') and the browser's own
+    JavaScript engine. It reports up front what cannot run in a browser,
+    and why. Command line: 'rx shinystatic export myapp -o site'.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends: R (>= 4.1)
+Imports:
+    cli,
+    htmltools,
+    httpuv,
+    jsonlite,
+    pak,
+    Rapp,
+    renv,
+    shinylive (>= 0.5.0),
+    stats,
+    tools,
+    utils,
+    withr,
+    yaml
+Suggests:
+    curl,
+    testthat (>= 3.0.0)
+Config/testthat/edition: 3
+SystemRequirements: Optional: git (ships only what git would commit),
+    Node.js, npm and Google Chrome (find the packages an app loads
+    indirectly by running it), Docker (WebAssembly builds of packages
+    with compiled code), a JDK (only to rebuild the bundled rj.jar).
+Config/roxygen2/version: 8.1.0
