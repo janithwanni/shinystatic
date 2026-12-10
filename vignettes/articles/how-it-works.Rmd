@@ -1,0 +1,508 @@
+---
+title: "How shinystatic works"
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(eval = FALSE, comment = "#>", echo = TRUE)
+knitr::opts_chunk$set(fig.width = 8, dpi = 150, out.width = "100%")
+```
+
+```{r diagram-helpers, include = FALSE, eval = TRUE}
+# The diagrams in this article are drawn with ggplot2: boxes, arrows and
+# labels on a blank canvas. flow() draws a flow chart, sequence() a sequence
+# diagram. Colours mark where each part runs, the same in every diagram.
+library(ggplot2)
+
+pal <- c(
+  you     = "#DCE9F7",  # your app and your computer
+  build   = "#E4F1E1",  # shinystatic's build
+  host    = "#F3F3F3",  # the static host and its files
+  browser = "#FBE9D7",  # the visitor's browser
+  r       = "#E8E1F3",  # R, running in the browser
+  runtime = "#F9E0E3",  # other languages in the browser
+  stop    = "#FFFFFF"   # a dead end
+)
+ink <- "#2B2B2B"
+line <- "#5A5A5A"
+
+flow <- function(nodes, edges = NULL, w = 2.4, h = 0.9, title = NULL) {
+  if (is.null(nodes$w)) nodes$w <- w
+  if (is.null(nodes$h)) nodes$h <- h
+  nodes$w[is.na(nodes$w)] <- w
+  nodes$h[is.na(nodes$h)] <- h
+  p <- ggplot() +
+    geom_rect(aes(xmin = x - w / 2, xmax = x + w / 2, ymin = y - h / 2, ymax = y + h / 2, fill = fill),
+              data = nodes, colour = line, linewidth = 0.4) +
+    geom_text(aes(x, y, label = label), data = nodes, size = 3.3, lineheight = 0.95, colour = ink)
+  if (!is.null(edges) && nrow(edges)) {
+    seg <- do.call(rbind, lapply(seq_len(nrow(edges)), function(i) {
+      a <- nodes[nodes$id == edges$from[i], ]
+      b <- nodes[nodes$id == edges$to[i], ]
+      dx <- b$x - a$x
+      dy <- b$y - a$y
+      side <- if (!is.null(edges$side) && !is.na(edges$side[i])) edges$side[i] else if (abs(dx) * 0.6 > abs(dy)) "h" else "v"
+      if (side == "h") {
+        s <- sign(dx)
+        data.frame(x = a$x + s * a$w / 2, y = a$y, xend = b$x - s * b$w / 2, yend = b$y)
+      } else {
+        s <- sign(dy)
+        data.frame(x = a$x, y = a$y + s * a$h / 2, xend = b$x, yend = b$y - s * b$h / 2)
+      }
+    }))
+    seg$label <- if (is.null(edges$label)) NA else edges$label
+    p <- p + geom_segment(aes(x, y, xend = xend, yend = yend), data = seg, colour = line, linewidth = 0.5,
+                          arrow = arrow(length = unit(2.2, "mm"), type = "closed"))
+    lab <- seg[!is.na(seg$label) & nzchar(seg$label), ]
+    if (nrow(lab)) {
+      p <- p + geom_label(aes((x + xend) / 2, (y + yend) / 2, label = label), data = lab, size = 2.9,
+                          colour = ink, fill = "white", linewidth = 0, label.padding = unit(1.2, "mm"),
+                          lineheight = 0.95)
+    }
+  }
+  p + scale_fill_manual(values = pal, guide = "none") +
+    coord_cartesian(clip = "off") +
+    labs(title = title) +
+    theme_void(base_size = 11) +
+    theme(plot.background = element_rect(fill = "white", colour = NA),
+          plot.title = element_text(face = "bold", colour = ink, margin = margin(b = 8)),
+          plot.margin = margin(8, 14, 8, 14))
+}
+
+sequence <- function(actors, msgs, title = NULL, gap = 1) {
+  actors$x <- seq_len(nrow(actors)) * 2.6
+  msgs$y <- -seq_len(nrow(msgs)) * gap
+  msgs$x <- actors$x[match(msgs$from, actors$id)]
+  msgs$xend <- actors$x[match(msgs$to, actors$id)]
+  msgs$step <- seq_len(nrow(msgs))
+  bottom <- min(msgs$y) - gap * 0.7
+  arrows <- msgs[msgs$from != msgs$to, ]
+  notes <- msgs[msgs$from == msgs$to, ]
+  ggplot() +
+    geom_segment(aes(x, -0.45, xend = x, yend = bottom), data = actors, colour = "#B5B5B5", linetype = "22") +
+    geom_label(aes(x, 0.05, label = label, fill = fill), data = actors, size = 3.2, colour = ink,
+               label.padding = unit(2, "mm"), lineheight = 0.95) +
+    geom_segment(aes(x, y, xend = xend, yend = y), data = arrows, colour = line, linewidth = 0.5,
+                 arrow = arrow(length = unit(2.2, "mm"), type = "closed")) +
+    geom_text(aes((x + xend) / 2, y + 0.15 * gap, label = paste0(step, ". ", label)), data = arrows,
+              size = 2.85, colour = ink, lineheight = 0.95, vjust = 0) +
+    geom_label(aes(x, y, label = paste0(step, ". ", label)), data = notes, size = 2.85, colour = ink,
+               fill = "#FFFBE6", linewidth = 0.25, lineheight = 0.95) +
+    scale_fill_manual(values = pal, guide = "none") +
+    coord_cartesian(clip = "off") +
+    labs(title = title) +
+    theme_void(base_size = 11) +
+    theme(plot.background = element_rect(fill = "white", colour = NA),
+          plot.title = element_text(face = "bold", colour = ink, margin = margin(b = 12)),
+          plot.margin = margin(8, 14, 8, 14))
+}
+
+# A key to the colours, as a row of small boxes.
+key <- function(which = names(pal)[names(pal) != "stop"]) {
+  labels <- c(you = "your computer", build = "shinystatic's build", host = "static host",
+              browser = "visitor's browser", r = "R in the browser", runtime = "other languages")
+  d <- data.frame(x = seq_along(which) * 1.9, y = 0, fill = which, label = labels[which])
+  ggplot(d) +
+    geom_rect(aes(xmin = x - 0.85, xmax = x + 0.85, ymin = -0.3, ymax = 0.3, fill = fill), colour = line, linewidth = 0.3) +
+    geom_text(aes(x, y, label = label), size = 2.9, colour = ink) +
+    scale_fill_manual(values = pal, guide = "none") +
+    theme_void() +
+    theme(plot.background = element_rect(fill = "white", colour = NA), plot.margin = margin(2, 14, 2, 14))
+}
+```
+
+This article explains what happens between `shinystatic::export("myapp")`
+and a visitor using your app. It is written for someone who has built a
+Shiny app or two, but has not looked at how the web works underneath. You do
+not need any of this to use shinystatic: the [Get started](shinystatic.html)
+guide is enough for that. It helps when an app does not behave as you expect,
+or when you want to change shinystatic itself.
+
+The diagrams use one colour for each place where code runs:
+
+```{r key, echo = FALSE, eval = TRUE, fig.height = 0.55, fig.alt = "Colour key: blue is your computer, green is shinystatic's build, grey is the static host, orange is the visitor's browser, purple is R in the browser, pink is other languages in the browser."}
+key()
+```
+
+## 1. Where does R run?
+
+When you deploy a Shiny app the usual way (shinyapps.io, Posit Connect, Shiny
+Server), R runs on a **server**. The visitor's browser shows the page, and
+every time they move a slider, the browser sends a message to that server. R
+reruns your reactive code there and sends the new output back. The server has
+to keep running for as long as anyone uses the app, and every visitor uses
+some of its memory.
+
+shinystatic moves R into the **visitor's browser**. The host only hands out
+files, like any website. Once those files have downloaded, the slider talks to
+an R that runs inside the browser tab.
+
+```{r where-r-runs, echo = FALSE, eval = TRUE, fig.height = 3.6, fig.alt = "Two rows. Top row, the usual deployment: the browser sends input changes to a Shiny server that runs R, and gets outputs back. Bottom row, shinystatic: a static host sends files once to the browser, and inside the browser webR runs R and the app."}
+nodes <- data.frame(
+  id = c("b1", "srv", "host", "b2", "webr"),
+  x = c(0, 5.4, 0, 4.6, 10.2),
+  y = c(1.6, 1.6, -0.6, -0.6, -0.6),
+  label = c("Visitor's browser\nshows the page", "Shiny server\nruns R for every visitor",
+            "Static host\n(GitHub Pages, Cloudflare)\nonly hands out files",
+            "Visitor's browser\nshows the page", "webR, in the same tab\nruns R and your app"),
+  fill = c("browser", "you", "host", "browser", "r"),
+  w = c(2.6, 3, 3, 2.6, 2.9),
+  h = c(0.9, 0.9, 1.1, 0.9, 0.9)
+)
+edges <- data.frame(
+  from = c("b1", "host", "b2"),
+  to = c("srv", "b2", "webr"),
+  label = c("every input change,\nand back", "files, once", "every input change,\nand back")
+)
+flow(nodes, edges) +
+  annotate("text", x = -1.3, y = 2.45, label = "The usual way", hjust = 0, fontface = "bold", size = 3.6, colour = ink) +
+  annotate("text", x = -1.5, y = 0.35, label = "With shinystatic", hjust = 0, fontface = "bold", size = 3.6, colour = ink)
+```
+
+A few words you will meet below:
+
+- **WebAssembly** is a format for programs that browsers can run at close to
+  native speed. R itself, and packages with C, C++ or Fortran code, can be
+  compiled to it.
+- **webR** is R compiled to WebAssembly. It is a full R: `library()`,
+  `lm()` and `ggplot()` behave as on your laptop. It cannot start other
+  programs (`system()`), and it can only reach the internet the way a web page
+  can.
+- **shinylive** is Posit's project that runs Shiny on webR. shinystatic builds
+  on it: shinylive does the running, and shinystatic prepares the app,
+  finds its packages and adds what shinylive does not do.
+- A **static host** serves files as they are, and runs no code of yours.
+  GitHub Pages, Cloudflare Pages, Netlify and an S3 bucket are static hosts.
+- A **web worker** is JavaScript that runs beside the page, in the background,
+  so long jobs do not freeze the page. webR runs in one.
+- A **service worker** is a small script that the browser puts between a page
+  and the network. Every request the page makes goes through it first, and it
+  can answer the request itself. shinylive uses one to make the R in a web
+  worker look like a web server to Shiny.
+
+## 2. What `export()` does
+
+`export()` runs on your computer, once per app. It reads the app, works out
+what it needs, and writes a folder of files. The steps:
+
+```{r export-pipeline, echo = FALSE, eval = TRUE, fig.height = 6, fig.alt = "Flow chart of export(). The app folder is staged, then assessed. If the assessment finds a blocking problem, the export stops with a report. Otherwise packages are installed, the app is run natively to trace packages it loads indirectly, shinylive exports it, and shinystatic finishes the site: package lists, service worker, size limits. The result is the site folder."}
+nodes <- data.frame(
+  id = c("app", "stage", "assess", "blocked", "report", "install", "trace", "export", "finish", "site"),
+  x = c(0, 0, 0, 0, -3.6, 0, 0, 4.4, 4.4, 4.4),
+  y = c(7, 5.7, 4.4, 3.05, 3.05, 1.7, 0.4, 0.4, 1.7, 3.05),
+  label = c("Your app folder\napp.R, data, _shinystatic.yml",
+            "1. Stage\ncopy the files that are safe to publish",
+            "2. Assess\npackages, risky calls, file sizes",
+            "Anything\nblocking?",
+            "Stop and report\nwhat to change",
+            "3. Install and choose runtimes\nrJava, reticulate, V8 get a stand-in",
+            "4. Trace (optional)\nrun the app natively, note packages",
+            "5. shinylive::export()\nwith shinystatic's page template",
+            "6. Finish the site\npackage lists, service worker, limits",
+            "site/\nready for any static host"),
+  fill = c("you", "build", "build", "stop", "stop", "build", "build", "build", "build", "host"),
+  w = c(3.2, 3.4, 3.4, 1.8, 2.6, 3.4, 3.4, 3.4, 3.4, 3),
+  h = c(0.85, 0.85, 0.85, 0.85, 0.85, 0.85, 0.85, 0.85, 0.85, 0.85)
+)
+edges <- data.frame(
+  from = c("app", "stage", "assess", "blocked", "blocked", "install", "trace", "export", "finish"),
+  to = c("stage", "assess", "blocked", "report", "install", "trace", "export", "finish", "site"),
+  label = c("", "", "", "yes", "no", "", "", "", "")
+)
+flow(nodes, edges)
+```
+
+1. **Stage.** shinystatic copies the app into a private working folder. In a
+   git repository it copies only the files git would commit. It never copies
+   secrets such as `.Renviron` or `.env`, and it removes your home folder's
+   path from what it ships. Everything later works on this copy, so your app
+   folder is never changed.
+2. **Assess.** This is what `assess()` shows you. It lists the packages the
+   app uses (and the packages those use), and finds calls that cannot work in a
+   browser, such as `system()` or a connection to a database server. It also
+   checks file sizes against the host's limit. A **blocking** finding stops
+   the export here, with a message saying what to change.
+3. **Install and choose runtimes.** Packages missing from the project library
+   are installed, because shinylive reads them from there. If the app uses
+   rJava, reticulate or V8, which cannot run in webR, shinystatic swaps in its
+   own stand-in package (a **shim**) and the matching **runtime**: Java,
+   Python or JavaScript running in the browser (section 6).
+4. **Trace.** Some packages are loaded only when the app runs, not by a
+   `library()` call shinystatic can see. With Node.js and Chrome installed,
+   shinystatic starts the app on your computer, clicks around, and records
+   every package R loads.
+5. **Export.** shinylive turns the staged app into `app.json` (all the app's
+   files in one file) and adds the page, webR and the packages. shinystatic
+   hands it its own page template (section 5).
+6. **Finish the site.** shinystatic adds the files shinylive does not:
+   a list of packages for each app, its service worker, and the runtimes. Last,
+   it checks every file against the host's size limit and splits large Java
+   files into parts.
+
+## 3. Where each package comes from
+
+webR cannot use the packages in your R library as they are. Packages with
+compiled code (C, C++, Fortran) must be rebuilt for WebAssembly. For each
+package the app needs, shinystatic tries these sources in order:
+
+```{r package-sources, echo = FALSE, eval = TRUE, fig.height = 6.4, fig.alt = "Decision chart for each package. If webR's package repository has it, use that build. Otherwise, if it is rJava, reticulate or V8, ship shinystatic's shim. Otherwise, if it is pure R, ship the copy from your library. Otherwise it has compiled code: use R-universe's WebAssembly build if it loads, else build it in Docker if Docker is available, else the app is blocked."}
+q <- function(id, y, label) data.frame(id = id, x = 0, y = y, label = label, fill = "build", w = 3.4, h = 0.8)
+a <- function(id, y, label, fill = "host") data.frame(id = id, x = 4.6, y = y, label = label, fill = fill, w = 3.6, h = 0.8)
+nodes <- rbind(
+  q("q1", 6, "On webR's package\nrepository (repo.r-wasm.org)?"),
+  a("a1", 6, "Use that build"),
+  q("q2", 4.75, "rJava, reticulate or V8?"),
+  a("a2", 4.75, "Ship shinystatic's shim,\nwhich calls a runtime"),
+  q("q3", 3.5, "Pure R (no compiled code)?"),
+  a("a3", 3.5, "Ship the copy installed\nin your library"),
+  q("q4", 2.25, "Has a WebAssembly build\non R-universe that loads?"),
+  a("a4", 2.25, "Download and ship it"),
+  q("q5", 1, "Docker available?"),
+  a("a5", 1, "Build it for WebAssembly\nin Docker (slow, once)"),
+  data.frame(id = "no", x = 0, y = -0.25, label = "Blocked: assess() says why", fill = "stop", w = 3.4, h = 0.7)
+)
+edges <- data.frame(
+  from = c("q1", "q1", "q2", "q2", "q3", "q3", "q4", "q4", "q5", "q5"),
+  to = c("a1", "q2", "a2", "q3", "a3", "q4", "a4", "q5", "a5", "no"),
+  label = c("yes", "no", "yes", "no", "yes", "no", "yes", "no", "yes", "no")
+)
+flow(nodes, edges)
+```
+
+Most popular packages stop at the first question. "That loads" in the
+R-universe step matters: shinystatic reads the build's WebAssembly file and
+checks that every symbol it needs exists in webR. Some builds made with
+Fortran do not pass that check, and would fail in the browser with an
+unhelpful error.
+
+## 4. What is in the site folder
+
+After `export(c("explorer", "forecast"), dest = "site")`:
+
+```
+site/
+├── index.html               a list of the apps (unless you add your own)
+├── shinystatic-sw.js        the service worker: shinylive's, plus shinystatic's routes
+├── shinystatic/             start.js, and the service worker's two parts
+├── shinylive-sw.js          shinylive's service worker, unchanged
+├── shinylive/               shinylive, unchanged, shared by every app
+│   ├── shinylive.js
+│   ├── webr/                webR itself (R.wasm and friends)
+│   │   └── packages/        every app's packages, stored once
+│   └── pyodide/             Python, only if an app uses reticulate
+├── explorer/
+│   ├── index.html           the page the visitor opens
+│   ├── app.json             all of the app's code and small files
+│   ├── _shinystatic/        the list of packages this app needs
+│   ├── files/               large data files, downloaded only when R reads them
+│   └── runtimes/            Java or JavaScript runtime, if the app needs one
+└── forecast/
+    └── ...
+```
+
+Two apps that both use ggplot2 share one copy of it. Each app's
+`_shinystatic/metadata.rds` lists just the packages that app needs, so opening
+`explorer` does not download what only `forecast` uses.
+
+## 5. What happens when someone opens the app
+
+This is the part with the most moving pieces. Read the diagram from top to
+bottom: each arrow is a message or a request, in the order they happen.
+
+```{r page-load, echo = FALSE, eval = TRUE, fig.height = 7.4, fig.alt = "Sequence diagram with five participants: the page, the service worker, the static host, webR in a web worker, and the app frame. The page loads index.html and start.js, registers the service worker, then loads shinylive through a per-page address that the service worker serves from the host. shinylive starts webR, which asks for the package list; the service worker answers with this app's list. webR sources app.R and builds the app. The page opens the app frame; its request goes to the service worker, which adds the page's query string and passes the request to R. Shiny answers with the page, and from then on inputs and outputs travel between the frame and R."}
+actors <- data.frame(
+  id = c("page", "sw", "host", "webr", "frame"),
+  label = c("Page\n(index.html)", "Service\nworker", "Static host", "webR\n(web worker)", "App frame\n(your UI)"),
+  fill = c("browser", "browser", "host", "r", "browser")
+)
+msgs <- data.frame(
+  from = c("page", "page", "page", "sw", "page", "webr", "sw", "webr", "page", "frame", "sw", "webr"),
+  to = c("host", "sw", "sw", "host", "webr", "sw", "host", "webr", "frame", "sw", "webr", "frame"),
+  label = c("get index.html, start.js",
+            "start.js registers\nshinystatic-sw.js",
+            "load shinylive from\n_ss/<app>/<token>/...",
+            "fetch the real file",
+            "start webR, send app.json",
+            "which packages?",
+            "this app's list only",
+            "source app.R,\nbuild the Shiny app",
+            "open app_<id>/",
+            "request the page",
+            "add ?query,\npass it to R",
+            "Shiny's HTML; then\ninputs and outputs")
+)
+sequence(actors, msgs, gap = 0.95)
+```
+
+Step by step:
+
+- **Steps 1 and 2.** The browser downloads `index.html`. Its one script,
+  `start.js`, registers shinystatic's service worker. From now on, every
+  request this page (and anything it starts) makes goes through that service
+  worker first.
+- **Steps 3 and 4.** `start.js` loads shinylive from an address that does not
+  exist on the host, `_ss/<app>/<token>/shinylive/shinylive.js`. The token is
+  a random id for this browser tab. The service worker recognises the `_ss/`
+  prefix, drops it, and fetches the real file. Why the detour? webR loads from
+  the same folder as `shinylive.js`, so every request R makes now carries the
+  app's name and the tab's token. The next steps use both.
+- **Step 5.** shinylive starts webR in a web worker and gives it the app's
+  files from `app.json`.
+- **Steps 6 and 7.** webR asks for the list of packages to load. The service
+  worker sees the app's name in the address and answers with that app's own
+  list (`_shinystatic/metadata.rds`), not the site's. In a site with many
+  apps, this is the difference between downloading a few megabytes and
+  downloading everyone's packages.
+- **Step 8.** R sources `app.R`, just as `shiny::runApp()` would, and builds
+  your UI and server.
+- **Steps 9 to 12.** shinylive shows your app in a frame inside the page, at
+  an address like `app_k3j2/`. Requests to that address go to the service
+  worker, which hands them to R instead of the host. Shiny answers them as if
+  it were a web server. On the way, the service worker adds the page's query
+  string, so `session$clientData$url_search` works as on a server.
+
+After that, it is ordinary Shiny. Inputs go from the frame to R, your reactive
+code runs, and outputs come back, all inside the visitor's computer.
+
+On a second visit, the browser serves most of these files from its cache, so
+the app starts much faster.
+
+## 6. Packages that need Java, Python or JavaScript
+
+Three popular packages wrap another language: **rJava** (Java),
+**reticulate** (Python) and **V8** (JavaScript). Their real versions start
+that language as a separate program, which a browser does not allow. For
+each, shinystatic ships a **shim**: a package with the same name and the same
+functions, which sends the work to a version of that language that runs in
+the browser.
+
+```{r runtimes, echo = FALSE, eval = TRUE, fig.height = 4.6, fig.alt = "Diagram of the runtimes. Inside the webR web worker, your R code calls the rJava, V8 or reticulate shim. The reticulate shim calls Pyodide, which runs Python in the same web worker. The rJava and V8 shims send a request to the service worker, which passes it to the page; the page passes it to the JVM worker (CheerpJ) or to the JavaScript worker, and the answer goes back the same way."}
+nodes <- data.frame(
+  id = c("code", "rj", "v8", "ret", "py", "sw", "jvm", "js"),
+  x = c(0, 3.2, 3.2, 3.2, 6.4, 7.3, 10.7, 10.7),
+  y = c(2, 3.3, 2, 0.4, 0.4, 2.65, 3.3, 2),
+  label = c("Your R code\njava, js or py calls", "rJava shim", "V8 shim", "reticulate shim",
+            "Pyodide (Python)\nin the same worker",
+            "Service worker\nand the page\n(by the tab's token)",
+            "CheerpJ: Java\nin its own worker", "JavaScript\nin its own worker"),
+  fill = c("r", "r", "r", "r", "runtime", "browser", "runtime", "runtime"),
+  w = c(2.5, 2.2, 2.2, 2.2, 2.8, 2.8, 2.6, 2.6),
+  h = c(1, 0.7, 0.7, 0.7, 0.9, 1.3, 0.8, 0.8)
+)
+edges <- data.frame(
+  from = c("code", "code", "code", "ret", "rj", "v8", "sw", "sw"),
+  to = c("rj", "v8", "ret", "py", "sw", "sw", "jvm", "js"),
+  label = c("", "", "", "direct call", "request", "request", "", ""),
+  side = c("h", "h", "h", "h", "h", "h", "h", "h")
+)
+# webR's worker holds R, the shims and Pyodide, but not the service worker.
+worker <- data.frame(x = c(-1.45, 8.0, 8.0, 4.5, 4.5, -1.45), y = c(-0.35, -0.35, 1.15, 1.15, 3.85, 3.85))
+flow(nodes, edges) +
+  geom_polygon(aes(x, y), data = worker, fill = NA, colour = "#8E7CC3", linetype = "22", linewidth = 0.4) +
+  annotate("text", x = -1.35, y = 4.05, label = "webR's web worker", hjust = 0, size = 3.1, colour = "#5B4A99")
+```
+
+R code expects an answer at once: `x <- J("java.lang.Math")$max(1, 2)` must
+have its value on the next line. The browser, though, prefers to answer
+later. Each runtime solves this differently:
+
+- **reticulate → Pyodide.** Python runs in the same worker as R, so the shim
+  can call it directly and get the answer straight away.
+- **rJava → CheerpJ** and **V8 → a JavaScript worker.** These run in their own
+  workers, started by the page. The shim sends a *synchronous* request (the
+  one kind of request that makes R wait for the answer) to an address like
+  `__jvm/<token>`. The service worker passes it to the right tab's worker,
+  using the token, and sends the answer back.
+
+You write the same code as on your laptop. `assess()` tells you which shim an
+app uses, and [Use cases](use-cases.html) covers the options each one takes.
+
+## 7. Waiting for Python or Java to start
+
+Python and Java take a few seconds to start in the browser. If your `app.R`
+calls `import("numpy")` at the top, Python must be ready before `app.R` runs.
+But R cannot simply wait: Python starts in R's own worker, and it can only
+make progress while R is idle.
+
+So for these apps, shinystatic puts a check at the top of `app.R`:
+
+```{r boot-wait, echo = FALSE, eval = TRUE, fig.height = 5, fig.alt = "Flow chart. app.R asks whether the runtimes are ready. If they are still starting, app.R returns a stand-in app; its page says the app is starting and reloads itself after 300 milliseconds, which asks again. Between reloads R is idle, so Python or Java keeps starting. When they are ready, or after five minutes, app.R runs your code and the real app takes over."}
+nodes <- data.frame(
+  id = c("src", "ready", "stand", "page", "real"),
+  x = c(0, 0, 4.3, 4.3, 0),
+  y = c(4, 2.6, 2.6, 0.9, 0.9),
+  label = c("webR sources app.R", "Runtimes ready?\n(_gallery_boot.R)",
+            "Return a stand-in app\n(_shinystatic_wait.R)",
+            "Its page: \"Starting the app's\nruntimes...\", reloads in 0.3 s\n(R is idle in between)",
+            "Run your code:\nthe real app takes over"),
+  fill = c("r", "r", "r", "browser", "r"),
+  w = c(2.8, 2.8, 3.2, 3.4, 3),
+  h = c(0.75, 0.9, 0.9, 1.1, 0.9)
+)
+edges <- data.frame(
+  from = c("src", "ready", "ready", "stand"),
+  to = c("ready", "stand", "real", "page"),
+  label = c("", "still starting", "yes (or after 5 min)", ""),
+  side = c(NA, "h", NA, NA)
+)
+flow(nodes, edges) +
+  annotate("curve", x = 2.6, y = 1.1, xend = 0.9, yend = 2.15, curvature = -0.35, colour = line,
+           linewidth = 0.5, arrow = arrow(length = unit(2.2, "mm"), type = "closed")) +
+  annotate("label", x = 2.05, y = 1.45, label = "each reload\nasks again", size = 2.9, colour = ink,
+           fill = "white", linewidth = 0, lineheight = 0.95)
+```
+
+The stand-in is a tiny Shiny-like app whose only page reloads itself. Each
+reload asks again, and in between, R is idle so Python or Java can keep
+starting. Once they are ready, `app.R` is sourced again and runs your code.
+The visitor sees "Starting the app's runtimes…" for a few seconds the first
+time.
+
+Your code is wrapped in `if (...) <stand-in> else { <your code> }`. Braces do
+not create a new scope in R, so your top-level variables and functions behave
+exactly as before.
+
+## 8. When something goes wrong
+
+Most problems show up in one of three places:
+
+1. **`assess()`, before you export.** It reads your code and explains anything
+   that cannot work, with what to change. Run it first, every time.
+2. **The browser's console, after you export.** Open the app with
+   `serve("site")`, then open the developer tools (F12, or right-click and
+   choose **Inspect**) and the **Console** tab. Messages from R appear there,
+   including errors that would appear in your R console on a server. Lines
+   starting with `shinystatic:` come from shinystatic.
+3. **The Network tab.** A file that failed to download (a red line, status
+   404) is usually a data file the app reads from a path that was not
+   shipped. List it under `files:` in `_shinystatic.yml`.
+
+Some differences from a server that often surprise people:
+
+- **Everything is public.** Visitors can download the app's code and data
+  files. Keep keys and private data out of the app (Get started explains what
+  shinystatic does to help).
+- **The first visit is slow.** webR and the packages can add up to tens of
+  megabytes. Later visits load from the browser's cache.
+- **Web requests are the browser's.** `httr2::request()` and `download.file()`
+  work, but only for servers that allow requests from other websites
+  ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)).
+  `assess()` warns about such calls.
+- **No other programs.** `system()`, `processx` and anything that starts
+  another program cannot work in a browser. `assess()` blocks them.
+
+## Where to read the code
+
+If you want to change shinystatic, these are the places each section above
+points to:
+
+| Section | Code |
+|---|---|
+| 2. Stage, assess, export | `R/site.R` (`build_app()`), `R/sources.R` (`stage_app()`), `R/assess.R`, `R/export.R` |
+| 3. Where packages come from | `R/wasm_index.R` (`local_build_info()`), `R/universe.R`, `R/wasm_check.R`, `R/wasm_build.R` |
+| 4. The site folder | `R/export.R` (`write_app_metadata()`, `install_site_files()`) |
+| 5. Opening the app | `inst/site/template/index.html`, `inst/site/files/shinystatic/start.js`, `inst/site/files/shinystatic/sw-site.js` |
+| 6. Runtimes and shims | `inst/shims/`, `inst/runtimes/`, `inst/runtimes/sw-runtime.js` |
+| 7. Waiting for runtimes | `R/shims.R` (`boot_wrap_lines()`, `wait_file_lines()`) |
+
+The end-to-end tests in `e2e/` export one small app for each feature and check
+it in Chrome. They are the quickest way to see a change work.

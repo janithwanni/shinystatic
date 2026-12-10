@@ -12,6 +12,8 @@ navbar:
     articles:
       text: Guides
       menu:
+        - text: How shinystatic works
+          href: articles/how-it-works.html
         - text: Use cases
           href: articles/use-cases.html
         - text: "shinystatic, shinylive and Quarto Live"
@@ -24,6 +26,7 @@ articles:
     navbar: ~
     contents:
       - articles/shinystatic
+      - articles/how-it-works
       - articles/use-cases
       - articles/comparison
       - articles/roadmap

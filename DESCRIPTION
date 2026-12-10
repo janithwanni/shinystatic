@@ -32,7 +32,7 @@ Suggests:
     curl,
     testthat (>= 3.0.0)
 Config/testthat/edition: 3
-Config/Needs/website: pkgdown, knitr, rmarkdown
+Config/Needs/website: pkgdown, knitr, rmarkdown, ggplot2
 URL: https://janithwanni.github.io/shinystatic/, https://github.com/janithwanni/shinystatic
 BugReports: https://github.com/janithwanni/shinystatic/issues
 SystemRequirements: Optional: git (ships only what git would commit),
