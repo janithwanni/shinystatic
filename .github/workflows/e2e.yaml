@@ -57,7 +57,12 @@ jobs:
           node check.mjs site --timeout 300
       - name: Check under a subpath, as GitHub Pages serves a project site
         working-directory: e2e
-        run: node check.mjs site basic rjava-hello reticulate-hello v8-hello --base /shinystatic/
+        # The base has no leading slash: on Windows the rtools bash (MSYS)
+        # rewrites arguments like /shinystatic/ into Windows paths.
+        # check.mjs adds the slashes back.
+        env:
+          MSYS_NO_PATHCONV: "1"
+        run: node check.mjs site basic rjava-hello reticulate-hello v8-hello --base shinystatic
       - name: Keep the site when it fails
         if: failure()
         uses: actions/upload-artifact@v4
