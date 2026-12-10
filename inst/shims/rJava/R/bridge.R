@@ -14,8 +14,8 @@
 .STATE$pushed <- new.env(parent = emptyenv())
 .STATE$watch <- new.env(parent = emptyenv())
 
-# The page's JVM endpoint. The boot step in shinylive.js sets it from the page
-# before app.R runs (window.__shinystaticJvm.url).
+# The page's JVM endpoint. Lines at the top of app.R set it from the page's
+# token (runtime_bridge_lines() in shinystatic's R/served.R).
 .jvm_url <- function() {
   url <- Sys.getenv("SHINYSTATIC_JVM", "")
   if (!nzchar(url)) {

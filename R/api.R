@@ -36,7 +36,8 @@ export <- function(app = ".", dest = "site", clean = FALSE) {
   old <- options(shinystatic.wasm_build = TRUE)
   on.exit(options(old), add = TRUE)
   # shinylive refuses to export into a folder whose copies of its files differ
-  # from its assets: put back the originals; they are patched again at the end.
+  # from its assets: put back the originals (sites built by earlier versions
+  # carry patched copies).
   restore_shinylive_js(dest, cfg)
   ctx <- site_context(cfg)
   results <- list()

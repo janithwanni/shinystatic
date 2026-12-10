@@ -292,8 +292,10 @@ build time with `prebuild:`, or replace a server-only function with
 ## Versions
 
 Each release pins the shinylive R package (0.5.0), its web assets (0.10.12),
-webR (0.6.0, R 4.6), CheerpJ 5.0 and Pyodide 0.27.7. The patches to
-shinylive's JavaScript are checked against those versions.
+webR (0.6.0, R 4.6), CheerpJ 5.0 and Pyodide 0.27.7. shinylive's own files
+ship unchanged: the pages come from shinystatic's template, whose script
+registers shinystatic's service worker (shinylive's, plus shinystatic's
+routes) and then loads shinylive.
 
 ## Tests
 

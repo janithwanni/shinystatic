@@ -25,8 +25,8 @@ ctx$eval(...)  ── sync XHR ─▶ POST …/__js/<token> ── port ─▶ i
 | `js-context.js` | One context. Evaluates in its own global scope, waits one task turn so pending Promise jobs and callbacks run, and answers with the result and what was logged. |
 | `../sw-runtime.js` | Shared with the JVM: answers `POST …/__js/<token>` over that token's port. |
 
-The boot step in `shinylive.js` sets `SHINYSTATIC_JS` to the page's endpoint
-before `app.R` runs.
+Lines at the top of `app.R` set `SHINYSTATIC_JS` to the page's endpoint,
+from the token in webR's address (`runtime_bridge_lines()` in `R/served.R`).
 
 ## Compared with V8
 

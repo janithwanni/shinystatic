@@ -56,9 +56,11 @@ something missing, [open an issue](https://github.com/janithwanni/shinystatic/is
 
 ### Upkeep
 
-- **Watching shinylive releases.** shinystatic patches shinylive's JavaScript
-  for pinned versions. A scheduled CI job that tries the newest shinylive
-  would catch a breaking release before users do.
+- **Watching shinylive releases.** shinystatic no longer patches shinylive's
+  JavaScript, but it relies on a few of its behaviours (the export template,
+  webR loading from the folder of `shinylive.js`, the package list webR
+  reads). A scheduled CI job that tries the newest shinylive would catch a
+  breaking release before users do.
 - **Packages built under the next R release.** Packages installed under R
   4.2 to 4.6 are tested in the browser's R 4.6. One built under R-devel has
   not been, because no ready-made R-devel image was at hand.

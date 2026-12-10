@@ -1,12 +1,18 @@
 # Export: shinylive::export() every runnable app into one shared site, then
 # post-process that site.
 #
+# shinylive's own files are left as they are. The pages come from shinystatic's
+# template (inst/site/template), whose start.js registers shinystatic's service
+# worker (shinylive's, plus shinystatic's routes: inst/site/files) and then
+# loads shinylive; see start.js for what that gives R.
+#
 # Post-processing:
 #   1. metadata.rds gets each package's runtime dependencies (`deps`).
-#   2. shinylive.js is patched so an app mounts only the packages it needs.
-#      Without this, shinylive mounts every package listed for the site, so in a
-#      gallery each app downloads the packages of every other app (measured: the
-#      plain faithful app pulled 50 MB of plotly/DT/ggplot2 belonging to another app).
+#   2. Each app gets its own package list, <app>/_shinystatic/metadata.rds, which
+#      the service worker gives webR in place of the site's. Without it,
+#      shinylive mounts every package listed for the site, so in a gallery each
+#      app downloads the packages of every other app (measured: the plain
+#      faithful app pulled 50 MB of plotly/DT/ggplot2 belonging to another app).
 #   3. Size checks against the host's limits.
 
 # shinylive::export() reads each package's installed DESCRIPTION, so the app's
@@ -40,6 +46,8 @@ export_app <- function(app, staged, cfg = read_config(), local_builds = characte
       src$dir, cfg$export_dir,
       subdir = app$id,
       assets_version = shinylive_assets_version(cfg),
+      template_dir = site_template_dir(),
+      template_params = list(SHINYSTATIC_APP = app$id),
       package_cache = TRUE,
       quiet = TRUE
     )),
@@ -155,7 +163,7 @@ packable_dir <- function(info, tmp) {
 }
 
 # 1. Add `deps` to every package in metadata.rds, read from the DESCRIPTION inside
-#    each bundled .tgz, so the patched loader can work out an app's closure.
+#    each bundled .tgz, so app_metadata() can work out an app's closure.
 augment_metadata <- function(export_dir) {
   pkg_root <- file.path(export_dir, "shinylive", "webr", "packages")
   meta_file <- file.path(pkg_root, "metadata.rds")
@@ -190,8 +198,8 @@ augment_metadata <- function(export_dir) {
 }
 
 # shinylive::export() refuses to export into a site whose copies of its files
-# differ from the assets, so the patched ones are put back before a build and
-# patched again after it.
+# differ from the assets. shinystatic leaves them alone, but sites built by
+# earlier versions carry patched copies: put the originals back.
 restore_shinylive_js <- function(export_dir, cfg = read_config()) {
   pairs <- list(c("shinylive", "shinylive.js"), c("shinylive-sw.js"))
   done <- FALSE
@@ -204,130 +212,59 @@ restore_shinylive_js <- function(export_dir, cfg = read_config()) {
   invisible(done)
 }
 
-# 2. Patch shinylive.js. Each anchor must match exactly once, so a new shinylive
-#    version that changes this code fails loudly instead of silently losing a fix.
-#    Each patch has its own marker, so re-running only applies what is missing.
-PATCH_MARKER <- "# shiny-gallery patch: mount only this app's packages"
-QUERY_MARKER <- "/* shiny-gallery patch: pass the page's query string to the app */"
-BOOT_MARKER <- "/* shiny-gallery patch v3: wait for runtimes that boot before the app */"
-# Markers of earlier versions of a patch: finding one means the file carries an
-# old patch, so it is restored from the assets and patched afresh.
-OLD_MARKERS <- c("/* shiny-gallery patch: wait for runtimes that boot before the app */",
-                 "/* shiny-gallery patch v2: wait for runtimes that boot before the app */")
+site_template_dir <- function() ss_resource("site", "template")
 
-# The R code embedded in shinylive.js (inside a template literal): mount only the
-# packages this app needs.
-mount_patch <- function() {
-  filter_code <- paste(
-    "",
-    paste0("    ", PATCH_MARKER),
-    "    if (!is.null(appDir) && length(metadata) > 0 &&",
-    "        all(vapply(metadata, function(d) !is.null(d$deps), logical(1)))) {",
-    "      need <- unique(renv::dependencies(appDir, quiet = TRUE)$Package)",
-    "      repeat {",
-    "        more <- unique(unlist(lapply(metadata[intersect(need, names(metadata))], function(d) d$deps)))",
-    "        new <- setdiff(more, need)",
-    "        if (length(new) == 0) break",
-    "        need <- c(need, new)",
-    "      }",
-    "      metadata <- metadata[intersect(names(metadata), need)]",
-    "    }",
-    sep = "\n"
-  )
-  # The R code lives inside a JavaScript template literal; make sure nothing we
-  # added could end or interpolate it.
-  if (grepl("`|\\$\\{", filter_code)) stop("Patch code must not contain backticks or ${")
-  list(marker = PATCH_MARKER, edits = list(
-    c(".mount_vfs_images <- function() {", ".mount_vfs_images <- function(appDir = NULL) {"),
-    c("    metadata <- readRDS(metadata_path)\n", paste0("    metadata <- readRDS(metadata_path)", filter_code, "\n")),
-    c("  .mount_vfs_images()\n", "  .mount_vfs_images(appDir)\n")
-  ))
-}
-
-# shinylive loads the R app in an inner iframe at a service-worker URL without the
-# page's query string, so session$clientData$url_search is always "". Give the inner
-# frame the page's query string, minus shinylive's own parameters. The anchor is the
-# R viewer (it follows .shiny_tick()); the Python viewer is left alone.
-query_patch <- function() {
-  anchor <- paste0(
-    "          webRProxy.runRAsync(\".shiny_tick()\");\n",
-    "        }, 100);\n",
-    "        viewerFrameRef.current.src = appInfo.urlPath;"
-  )
-  replacement <- paste0(
-    "          webRProxy.runRAsync(\".shiny_tick()\");\n",
-    "        }, 100);\n",
-    "        ", QUERY_MARKER, "\n",
-    "        viewerFrameRef.current.src = appInfo.urlPath + (() => {\n",
-    "          const q = new URLSearchParams(window.location.search);\n",
-    "          for (const k of [\"_shinylive-mode\", \"webworker\"]) q.delete(k);\n",
-    "          const s = q.toString();\n",
-    "          return s ? \"?\" + s : \"\";\n",
-    "        })();"
-  )
-  list(marker = QUERY_MARKER, edits = list(c(anchor, replacement)))
-}
-
-# An app whose runtime must be up before app.R runs (Pyodide for reticulate)
-# carries _gallery_boot.R (boot_file_lines() in shims.R). .start_app() sources
-# app.R (it builds the app object), so the wait goes before it: mount the app's
-# packages (as .start_app() would; it skips what is mounted), then source the
-# boot file until it answers "ready". Each evalRString() hands control back to
-# the worker's event loop, which is what lets the boot's downloads and compiles
-# progress. Apps without the file answer "ready" at once.
-boot_patch <- function() {
-  anchor <- "          await webRProxy.runRAsync(\".start_app(appName, appDir, devMode)\", {"
-  wait <- r"---(
-          {
-            // The page's JVM (runtimes/cheerpj/jvm-host.js): R calls it at this URL.
-            if (window.__shinystaticJvm) {
-              await webRProxy.webR.evalRString("Sys.setenv(SHINYSTATIC_JVM = " + JSON.stringify(window.__shinystaticJvm.url) + "); 'ok'");
-            }
-            // The page's JavaScript contexts (runtimes/js/js-host.js), for the V8 shim.
-            if (window.__shinystaticJs) {
-              await webRProxy.webR.evalRString("Sys.setenv(SHINYSTATIC_JS = " + JSON.stringify(window.__shinystaticJs.url) + "); 'ok'");
-            }
-            const boot = "{ f <- file.path(" + JSON.stringify(appDir) + ", \"_gallery_boot.R\"); " +
-              "if (!file.exists(f)) \"ready\" else { " +
-              "if (!isTRUE(get0(\".gallery_boot_mounted\", globalenv()))) { " +
-              ".mount_vfs_images(" + JSON.stringify(appDir) + "); assign(\".gallery_boot_mounted\", TRUE, globalenv()) }; " +
-              "as.character(source(f, local = new.env())$value)[1] } }";
-            const t0 = Date.now();
-            for (;;) {
-              let s;
-              try { s = await webRProxy.webR.evalRString(boot); } catch (e) { s = "error: " + ((e && e.message) || e); }
-              if (s !== "pending") { if (s !== "ready") console.error("shinystatic: runtime boot: " + s); break; }
-              if (Date.now() - t0 > 300000) { console.error("shinystatic: runtime boot timed out"); break; }
-              await new Promise((r) => setTimeout(r, 100));
-            }
-          }
-)---"
-  list(marker = BOOT_MARKER, edits = list(c(anchor, paste0("          ", BOOT_MARKER, wait, anchor))))
-}
-
-patch_shinylive_js <- function(export_dir, cfg = read_config()) {
-  js_file <- file.path(export_dir, "shinylive", "shinylive.js")
-  js <- readChar(js_file, file.size(js_file), useBytes = TRUE)
-  if (any(vapply(OLD_MARKERS, grepl, logical(1), x = js, fixed = TRUE))) {
-    restore_shinylive_js(export_dir, cfg)
-    js <- readChar(js_file, file.size(js_file), useBytes = TRUE)
+# shinystatic's service worker and page script, at the top of the site, and the
+# runtime bridge next to them (runtimes/sw-runtime.js).
+install_site_files <- function(export_dir) {
+  from <- ss_resource("site", "files")
+  files <- list.files(from, recursive = TRUE, all.files = TRUE)
+  for (f in files) {
+    dir.create(dirname(file.path(export_dir, f)), recursive = TRUE, showWarnings = FALSE)
+    file.copy(file.path(from, f), file.path(export_dir, f), overwrite = TRUE)
   }
-  done <- character()
-  for (patch in list(mount_patch(), query_patch(), boot_patch())) {
-    if (grepl(patch$marker, js, fixed = TRUE)) next
-    for (e in patch$edits) {
-      n <- lengths(regmatches(js, gregexpr(e[1], js, fixed = TRUE)))
-      if (n != 1) {
-        stop("Cannot patch shinylive.js: expected the anchor once, found it ", n, " times:\n  ", e[1],
-             "\nThe shinylive assets version probably changed; update shinystatic/R/export.R.")
-      }
-      js <- sub(e[1], e[2], js, fixed = TRUE)
-    }
-    done <- c(done, patch$marker)
+  file.copy(file.path(runtimes_dir(), "sw-runtime.js"), file.path(export_dir, "shinystatic", "sw-runtime.js"), overwrite = TRUE)
+  invisible(c(files, "shinystatic/sw-runtime.js"))
+}
+
+# The packages an app needs: what its R code uses (as shinylive finds it at run
+# time, with renv::dependencies()), and their dependencies by metadata.rds.
+app_needs <- function(files, meta) {
+  tmp <- tempfile("app-")
+  on.exit(unlink(tmp, recursive = TRUE))
+  for (f in files) {
+    if (!identical(f$type, "text") || !grepl("(\\.(R|r|Rmd|rmd|qmd)|^DESCRIPTION)$", basename(f$name))) next
+    path <- file.path(tmp, f$name)
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    writeLines(f$content, path, useBytes = TRUE)
   }
-  if (!length(done)) return(invisible("already patched"))
-  writeChar(js, js_file, eos = NULL, useBytes = TRUE)
-  invisible("patched")
+  need <- if (dir.exists(tmp)) unique(renv::dependencies(tmp, quiet = TRUE)$Package) else character()
+  repeat {
+    more <- unique(unlist(lapply(meta[intersect(need, names(meta))], function(d) d$deps)))
+    new <- setdiff(more, need)
+    if (!length(new)) break
+    need <- c(need, new)
+  }
+  need
+}
+
+# 2. Each app's own package list, from the site's metadata.rds. Rewritten for
+#    every app at the end of a build, since apps share the package store.
+write_app_metadata <- function(export_dir) {
+  meta_file <- file.path(export_dir, "shinylive", "webr", "packages", "metadata.rds")
+  if (!file.exists(meta_file)) return(invisible(0L))
+  meta <- readRDS(meta_file)
+  if (!all(vapply(meta, function(d) !is.null(d$deps), logical(1)))) return(invisible(0L))
+  apps <- list.files(export_dir, pattern = "^app\\.json$", recursive = TRUE, full.names = TRUE)
+  apps <- apps[!startsWith(fwd_slashes(apps), fwd_slashes(file.path(export_dir, "shinylive")))]
+  for (f in apps) {
+    files <- jsonlite::fromJSON(f, simplifyVector = FALSE)
+    need <- app_needs(files, meta)
+    out <- file.path(dirname(f), "_shinystatic", "metadata.rds")
+    dir.create(dirname(out), showWarnings = FALSE)
+    saveRDS(meta[intersect(names(meta), need)], out)
+  }
+  invisible(length(apps))
 }
 
 # 3. Host limits. Returns a list of problems (empty if fine).

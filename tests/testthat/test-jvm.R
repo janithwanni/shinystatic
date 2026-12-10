@@ -48,7 +48,7 @@ test_that("java_files lists served files under the R path, split ones as parts",
 test_that("the host script goes into the app page and its edit page, once", {
   app <- withr::local_tempdir()
   dir.create(file.path(app, "edit"))
-  writeLines(c("<html><head>", "<script src=\"../shinylive/load-shinylive-sw.js\"></script>", "</head></html>"),
+  writeLines(c("<html><head>", "<script src=\"../shinystatic/start.js\" type=\"module\"></script>", "</head></html>"),
              file.path(app, "index.html"))
   writeLines(c("<html><head>", "</head></html>"), file.path(app, "edit", "index.html"))
   run <- list(options = list(version = 8, jars = list("files/a.jar")))
@@ -56,22 +56,55 @@ test_that("the host script goes into the app page and its edit page, once", {
   finish_jvm_export(app, run, served = character())
   html <- readLines(file.path(app, "index.html"))
   expect_equal(sum(grepl("jvm-host.js", html)), 1)
-  expect_lt(grep("jvm-host.js", html), grep("load-shinylive-sw", html))   # before shinylive starts
+  expect_lt(grep("jvm-host.js", html), grep("start.js", html, fixed = TRUE))   # before shinylive starts
   expect_true(any(grepl('src="../runtimes/cheerpj/jvm-host.js"', readLines(file.path(app, "edit", "index.html")), fixed = TRUE)))
   spec <- jsonlite::fromJSON(file.path(app, "runtimes", "cheerpj", "jvm.json"))
   expect_equal(spec$appBase, "../../")
   expect_equal(spec$options$jars, "files/a.jar")
 })
 
-test_that("the service worker gets the JVM handler once, replaced on a re-patch", {
+test_that("the site gets shinystatic's service worker, page script and runtime bridge", {
   dir <- withr::local_tempdir()
-  writeLines("self.addEventListener('fetch', () => {});", file.path(dir, "shinylive-sw.js"))
-  expect_equal(patch_service_worker(dir), "patched")
-  expect_equal(patch_service_worker(dir), "re-patched")
-  js <- paste(readLines(file.path(dir, "shinylive-sw.js")), collapse = "\n")
-  expect_equal(lengths(regmatches(js, gregexpr(SW_MARKER, js, fixed = TRUE))), 1L)
-  expect_match(js, "__jvm", fixed = TRUE)
-  expect_match(js, "self.addEventListener('fetch', () => {});", fixed = TRUE)
+  got <- install_site_files(dir)
+  for (f in c("shinystatic-sw.js", "shinystatic/start.js", "shinystatic/sw-site.js", "shinystatic/sw-runtime.js")) {
+    expect_true(file.exists(file.path(dir, f)), info = f)
+  }
+  sw <- readLines(file.path(dir, "shinystatic-sw.js"))
+  imports <- grep("^import ", sw, value = TRUE)
+  # shinystatic's listeners first, so they can answer before shinylive's.
+  expect_equal(imports, c('import "./shinystatic/sw-runtime.js";', 'import "./shinystatic/sw-site.js";',
+                          'import "./shinylive-sw.js";'))
+})
+
+test_that("the page template loads start.js with the app id, and keeps shinylive's slots", {
+  html <- paste(readLines(file.path(site_template_dir(), "index.html")), collapse = "\n")
+  expect_match(html, 'src="./{{REL_PATH}}shinystatic/start.js"', fixed = TRUE)
+  expect_match(html, 'data-shinystatic-app="{{SHINYSTATIC_APP}}"', fixed = TRUE)
+  for (slot in c("{{{ include_in_head }}}", "{{{ include_before_body }}}", "{{{ include_after_body }}}", "{{APP_ENGINE}}")) {
+    expect_match(html, slot, fixed = TRUE)
+  }
+  expect_false(grepl("load-shinylive-sw", html, fixed = TRUE))
+  expect_true(file.exists(file.path(site_template_dir(), "edit", "index.html")))
+})
+
+test_that("each app's package list holds only its packages and their dependencies", {
+  dir <- withr::local_tempdir()
+  pkgs <- file.path(dir, "shinylive", "webr", "packages")
+  dir.create(pkgs, recursive = TRUE)
+  meta <- list(a = list(name = "a", deps = "b"), b = list(name = "b", deps = character()),
+               c = list(name = "c", deps = character()))
+  saveRDS(meta, file.path(pkgs, "metadata.rds"))
+  dir.create(file.path(dir, "app1"))
+  jsonlite::write_json(list(list(name = "app.R", content = "library(a)\nshiny::shinyApp(NULL, NULL)", type = "text"),
+                            list(name = "data.csv", content = "library(c)", type = "text")),
+                       file.path(dir, "app1", "app.json"), auto_unbox = TRUE)
+  expect_equal(write_app_metadata(dir), 1L)
+  got <- readRDS(file.path(dir, "app1", "_shinystatic", "metadata.rds"))
+  expect_setequal(names(got), c("a", "b"))       # not c: data.csv is not R code
+  # Without deps (augment_metadata() did not run), no list: the site's is used.
+  meta$a$deps <- NULL
+  saveRDS(meta, file.path(pkgs, "metadata.rds"))
+  expect_equal(write_app_metadata(dir), 0L)
 })
 
 test_that("placeholders are empty files, even over a real one", {

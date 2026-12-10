@@ -5,9 +5,9 @@
 // Only booting is asynchronous (download and compile Pyodide, load the
 // packages, run gallery.py). After that every call is a plain function call:
 // Pyodide runs in this same worker, so py_run_string(), import() and np$mean()
-// answer at once, as reticulate does. The gallery waits for the boot before it
-// sources app.R (the shinylive.js boot patch, builder/R/export.R), so an app
-// may call import("numpy") at its top level.
+// answer at once, as reticulate does. app.R runs the app's code only once the
+// boot is done (boot_wrap_lines() in R/shims.R), so an app may call
+// import("numpy") at its top level.
 //
 //   __galleryPy.boot(indexURL, packages, helperURL) -> "pending" | "ready" | "error: …"
 //   __galleryPy.state()                             -> the same, without starting

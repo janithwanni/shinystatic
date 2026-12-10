@@ -205,8 +205,26 @@ runtime_prelude <- function(id, runs) {
               encodeString(as.character(jsonlite::toJSON(spec, auto_unbox = TRUE)),
                            quote = '"'))
     }, character(1)),
+    runtime_bridge_lines(),
     paste0("# ", strrep("-", 77)),
     ""
+  )
+}
+
+# The page's runtime endpoints, for the shims that call a worker in the page
+# (rJava: SHINYSTATIC_JVM, V8: SHINYSTATIC_JS). start.js loads shinylive from
+# <site>/_ss/<app>/<token>/, so webR's worker runs at an address that carries
+# the page's token; the service worker forwards <site>/__jvm/<token> and
+# <site>/__js/<token> to that page's workers (runtimes/sw-runtime.js).
+# No literal webr:: (shinylive::export() would bundle the unrelated CRAN package).
+runtime_bridge_lines <- function() {
+  c(
+    "if (identical(R.version$os, \"emscripten\")) local({",
+    "  u <- get(\"eval_js\", envir = asNamespace(\"webr\"))(\"String(self.location.href)\")",
+    "  m <- regmatches(u, regexec(\"^(.*)/_ss/[^/]+/([^/]+)/\", u))[[1]]",
+    "  if (length(m) == 3L) Sys.setenv(SHINYSTATIC_JVM = paste0(m[2], \"/__jvm/\", m[3]),",
+    "                                 SHINYSTATIC_JS = paste0(m[2], \"/__js/\", m[3]))",
+    "})"
   )
 }
 
@@ -232,16 +250,28 @@ export_source_dir <- function(app, staged, cfg = NULL) {
     dir.create(file.path(dir, dirname(f)), recursive = TRUE, showWarnings = FALSE)
     file.copy(file.path(stage, f), file.path(dir, f), copy.date = TRUE)
   }
-  target <- if (file.exists(file.path(dir, "app.R"))) file.path(dir, "app.R") else file.path(dir, "global.R")
-  old <- if (file.exists(target)) readLines(target, warn = FALSE) else character()
+  has_app_r <- file.exists(file.path(dir, "app.R"))
+  boot <- boot_file_lines(app$id, runs)
   prelude <- c(
     if (length(all_served)) served_prelude(app$id, all_served, split) else character(),
     if (length(runs)) runtime_prelude(app$id, runs) else character()
   )
-  writeLines(c(prelude, old), target)
+  if (length(boot)) {
+    # The app waits for its runtimes: app.R hands back a stand-in app until they
+    # are up (boot_wrap_lines()). An app made of ui.R and server.R gets an app.R
+    # that builds it the way shiny does.
+    writeLines(boot, file.path(dir, BOOT_FILE))
+    writeLines(wait_file_lines(), file.path(dir, WAIT_FILE))
+    body <- if (has_app_r) readLines(file.path(dir, "app.R"), warn = FALSE) else
+      c("# Added by shinystatic: the app is ui.R and server.R (and global.R), as shiny runs them.",
+        "shiny:::shinyAppDir_serverR(getwd())")
+    writeLines(c(prelude, boot_wrap_lines(body)), file.path(dir, "app.R"))
+  } else {
+    target <- if (has_app_r) file.path(dir, "app.R") else file.path(dir, "global.R")
+    old <- if (file.exists(target)) readLines(target, warn = FALSE) else character()
+    writeLines(c(prelude, old), target)
+  }
   write_placeholders(dir, app$files$placeholder)
-  boot <- boot_file_lines(app$id, runs)
-  if (length(boot)) writeLines(boot, file.path(dir, BOOT_FILE))
   list(dir = dir, served = all_served, split = split)
 }
 

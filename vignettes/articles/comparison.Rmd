@@ -103,9 +103,9 @@ What it costs:
 - **No editor.** The site shows the app only, not its code.
 - **No Quarto integration.** To show an exported app in a document, embed it
   with an `<iframe>` (below).
-- **A newer, smaller project** than shinylive. Its patches to shinylive's
-  JavaScript are checked against pinned shinylive versions, so a shinylive
-  release can take a shinystatic release to support.
+- **A newer, smaller project** than shinylive. It leaves shinylive's files
+  as they are, but it is tested against pinned shinylive versions, so a
+  shinylive release can take a shinystatic release to support.
 
 ## Using them together
 

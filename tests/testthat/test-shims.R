@@ -87,7 +87,8 @@ test_that("an app with runtimes but no served files still gets a prelude", {
   expect_equal(out$served, character())
   app_r <- readLines(file.path(out$dir, "app.R"))
   expect_true(startsWith(app_r[1], RUNTIME_MARKER))
-  expect_equal(tail(app_r, 1), "shiny::shinyApp(shiny::fluidPage(), function(input, output) {})")
+  # rJava's JVM must be up first, so the app's code is wrapped (boot_wrap_lines()).
+  expect_equal(tail(app_r, 2), c("shiny::shinyApp(shiny::fluidPage(), function(input, output) {})", "}"))
 })
 
 test_that("both preludes are added, served files first", {

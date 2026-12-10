@@ -11,13 +11,10 @@
 #      JVM loads at start (served files under the R path, .partN pieces
 #      included) and the `paths:` the shim rewrites in string arguments;
 #   3. writes runtimes/cheerpj/jvm.json and adds jvm-host.js to the app's pages;
-#   4. appends the service-worker handler (runtimes/sw-runtime.js) to shinylive-sw.js.
-# The JVM boots while webR does; _gallery_boot.R waits for it before app.R runs.
+# The site's service worker forwards the shim's calls (runtimes/sw-runtime.js).
+# The JVM boots while webR does; app.R waits for it (boot_wrap_lines() in shims.R).
 
 JVM_BACKEND <- "cheerpj"
-SW_MARKER <- "/* shinystatic: runtime calls (runtimes/sw-runtime.js) */"
-# The marker of the earlier, JVM-only handler: a site patched with it is re-patched.
-OLD_SW_MARKERS <- "/* shinystatic: JVM calls (runtimes/cheerpj/sw-jvm.js) */"
 
 jvm_runs <- function(runs) Filter(function(r) identical(r$backend, JVM_BACKEND), runs %||% list())
 
@@ -128,29 +125,11 @@ inject_host <- function(app_dir, script) {
     if (!file.exists(f)) next
     html <- readLines(f, warn = FALSE)
     if (any(grepl(basename(script), html, fixed = TRUE))) next
-    # Before shinylive's own scripts, so the runtime starts while webR loads and
-    # the page token exists when the boot step reads it.
+    # Before the page's own scripts, so the runtime starts while webR loads and
+    # the page token exists when start.js reads it.
     tag <- sprintf('<script src="%s"></script>', pages[[page]])
     at <- grep("<script", html, fixed = TRUE)[1]
     html <- if (is.na(at)) sub("</head>", paste0(tag, "\n</head>"), html, fixed = TRUE) else append(html, tag, at - 1)
     writeLines(html, f)
   }
-}
-
-# shinylive-sw.js is shared by every app on the site; the handler only answers
-# POSTs to .../__jvm/<token> and .../__js/<token>, so other apps are untouched.
-patch_service_worker <- function(export_dir) {
-  sw <- file.path(export_dir, "shinylive-sw.js")
-  if (!file.exists(sw)) return(invisible("no service worker"))
-  js <- readChar(sw, file.size(sw), useBytes = TRUE)
-  handler <- readLines(file.path(runtimes_dir(), "sw-runtime.js"), warn = FALSE)
-  block <- paste(c("", SW_MARKER, handler, ""), collapse = "\n")
-  found <- vapply(c(SW_MARKER, OLD_SW_MARKERS), function(m) regexpr(m, js, fixed = TRUE), integer(1))
-  at <- if (any(found > 0)) min(found[found > 0]) else -1L
-  if (at > 0) {
-    # Re-patch with the current handler: everything from the marker on is ours.
-    js <- substr(js, 1, at - 2)
-  }
-  writeChar(paste0(js, block), sw, eos = NULL, useBytes = TRUE)
-  invisible(if (at > 0) "re-patched" else "patched")
 }

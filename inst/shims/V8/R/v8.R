@@ -18,8 +18,8 @@
 
 .in_browser <- function() identical(R.version$os, "emscripten")
 
-# The page's endpoint. The boot step in shinylive.js sets it from the page
-# before app.R runs (window.__shinystaticJs.url).
+# The page's endpoint. Lines at the top of app.R set it from the page's token
+# (runtime_bridge_lines() in shinystatic's R/served.R).
 .js_url <- function() {
   url <- Sys.getenv("SHINYSTATIC_JS", "")
   if (!nzchar(url)) {

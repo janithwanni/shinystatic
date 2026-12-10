@@ -24,7 +24,7 @@ test_that("the boot file combines states: an error wins, then pending", {
                  boot_file_lines("x", lapply(names(states), function(p)
                    list(name = p, package = p, backend = "pyodide", options = list()))))
     lines <- lines[!startsWith(lines, "Sys.setenv(")]
-    eval(parse(text = lines), list(states = states))
+    suppressMessages(eval(parse(text = lines), list(states = states)))
   }
   expect_equal(fake(list(a = "ready", b = "ready")), "ready")
   expect_equal(fake(list(a = "ready", b = "pending")), "pending")
@@ -63,22 +63,64 @@ test_that("stage_pyodide copies the core and only the needed wheels", {
   expect_error(stage_pyodide(out, list("torch"), cfg = list()), "Not Pyodide packages")
 })
 
-test_that("the boot patch anchors exist once in shinylive.js and apply cleanly", {
-  # The test library has no shinylive package; read its asset cache directly.
-  v <- read_config()$assets_version %||% "*"
-  js_file <- c(Sys.glob(path.expand(sprintf("~/Library/Caches/shinylive/shinylive-%s/shinylive/shinylive.js", v))), "")[1]
-  skip_if_not(file.exists(js_file), "shinylive assets not available")
-  dir <- tempfile("export-")
-  dir.create(file.path(dir, "shinylive"), recursive = TRUE)
-  file.copy(js_file, file.path(dir, "shinylive", "shinylive.js"))
-  expect_equal(patch_shinylive_js(dir), "patched")
-  js <- readLines(file.path(dir, "shinylive", "shinylive.js"), warn = FALSE)
-  at_boot <- grep(BOOT_MARKER, js, fixed = TRUE)
-  at_start <- grep('.start_app(appName, appDir, devMode)', js, fixed = TRUE)
-  expect_length(at_boot, 1)
-  # The wait comes before .start_app(), which is what sources app.R.
-  expect_true(at_boot < at_start[1])
-  expect_equal(patch_shinylive_js(dir), "already patched")
+test_that("app.R runs the app's code once the runtimes are up, and a stand-in before", {
+  dir <- withr::local_tempdir()
+  writeLines(c("as.character(Sys.getenv('TEST_BOOT_STATE'))"), file.path(dir, BOOT_FILE))
+  writeLines(wait_file_lines(), file.path(dir, WAIT_FILE))
+  body <- c("ran <- TRUE", "list(app = 'the app')")
+  lines <- boot_wrap_lines(body)
+  expect_silent(parse(text = lines))
+  writeLines(lines, file.path(dir, "app.R"))
+  run <- function(state) {
+    withr::local_envvar(TEST_BOOT_STATE = state)
+    withr::local_options(shinystatic.started = NULL)
+    withr::local_dir(dir)
+    env <- new.env()
+    list(value = source("app.R", local = env)$value, env = env)
+  }
+  ready <- run("ready")
+  expect_equal(ready$value, list(app = "the app"))
+  expect_true(ready$env$ran)                      # the app's top level is app.R's
+  expect_equal(suppressMessages(run("error: no wasm"))$value, list(app = "the app"))
+  pending <- run("pending")
+  expect_s3_class(pending$value, "shiny.appobj")
+  expect_null(pending$env$ran)
+  skip_if_not_installed("shiny")
+  withr::local_envvar(TEST_BOOT_STATE = "pending")
+  res <- pending$value$httpHandler(list(PATH_INFO = "/"))
+  expect_equal(res$status, 200L)
+  expect_match(res$content, "location.reload", fixed = TRUE)
+  expect_false(grepl("</head>", res$content, fixed = TRUE))   # shinylive injects its socket there
+  expect_equal(pending$value$httpHandler(list(PATH_INFO = "/x.js"))$status, 503L)
+})
+
+test_that("an app with boot runtimes gets the wrapper; one without keeps its app.R", {
+  stage <- withr::local_tempdir()
+  writeLines(c("library(shiny)", "shinyApp(fluidPage(), function(input, output) {})"), file.path(stage, "app.R"))
+  local_mocked_bindings(ss_work = function(...) file.path(withr::local_tempdir(.local_envir = globalenv()), ...))
+  py <- list(list(name = "reticulate", package = "reticulate", backend = "pyodide", options = list()))
+  src <- export_source_dir(list(id = "a", files = list()), list(stage = stage, runtimes = py), cfg = list(limits = list(max_file_mib = 25)))
+  app <- readLines(file.path(src$dir, "app.R"))
+  expect_true(file.exists(file.path(src$dir, BOOT_FILE)))
+  expect_true(file.exists(file.path(src$dir, WAIT_FILE)))
+  expect_silent(parse(text = app))
+  expect_lt(grep("GALLERY_RUNTIMES", app)[1], grep(BOOT_FILE, app, fixed = TRUE)[1])
+  expect_equal(tail(app, 1), "}")
+
+  js <- list(list(name = "V8", package = "V8", backend = "js", options = list()))
+  src <- export_source_dir(list(id = "b", files = list()), list(stage = stage, runtimes = js), cfg = list(limits = list(max_file_mib = 25)))
+  app <- readLines(file.path(src$dir, "app.R"))
+  expect_false(file.exists(file.path(src$dir, WAIT_FILE)))
+  expect_equal(tail(app, 1), "shinyApp(fluidPage(), function(input, output) {})")
+  expect_true(any(grepl("SHINYSTATIC_JS", app, fixed = TRUE)))
+})
+
+test_that("the bridge lines read the token from webR's per-page address", {
+  lines <- runtime_bridge_lines()
+  expect_silent(parse(text = lines))
+  u <- "https://x.github.io/site/_ss/my%2Fapp/tok-123/shinylive/webr/webr-worker.js"
+  m <- regmatches(u, regexec("^(.*)/_ss/[^/]+/([^/]+)/", u))[[1]]
+  expect_equal(m[2:3], c("https://x.github.io/site", "tok-123"))
 })
 
 # ---- the reticulate shim's R half ---------------------------------------------

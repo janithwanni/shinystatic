@@ -2,9 +2,9 @@
 #
 # Pyodide runs in the webR worker itself, so once it has booted a call is a plain
 # synchronous function call through eval_js(): R asks, Python answers, nothing
-# is polled. Only the boot is asynchronous; the gallery's shinylive patch calls
-# .gallery_boot() until it answers "ready" before app.R is sourced (see
-# _gallery_boot.R, written by builder/R/served.R).
+# is polled. Only the boot is asynchronous; app.R runs the app's code only once
+# .gallery_boot() answers "ready" (see _gallery_boot.R and boot_wrap_lines() in
+# shinystatic's R/shims.R).
 
 .STATE <- new.env(parent = emptyenv())
 

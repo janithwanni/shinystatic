@@ -22,9 +22,10 @@ running **inside the webR worker**.
   function calls through `webr::eval_js()`: nothing is polled, unlike the
   rJava shim over CheerpJ.
 - **Only booting is asynchronous** (download, compile, load packages). The
-  export carries `_gallery_boot.R`, and the patched `shinylive.js` sources it
-  before `.start_app()` (which is what sources `app.R`) until it answers
-  `"ready"`. So an app can `import()` at its top level. Boot is ~1–8 s,
+  export carries `_gallery_boot.R`, and `app.R` runs the app's code only
+  once it answers `"ready"`: until then it returns a stand-in app whose page
+  reloads itself, which leaves the worker idle for Pyodide to boot. So an app
+  can `import()` at its top level. Boot is ~1–8 s,
   depending on cache.
 - **Self-hosted.** The builder copies Pyodide from the shinylive assets (the
   same distribution shinylive uses for Shiny for Python; 0.27.7, Python 3.12.7

@@ -87,14 +87,14 @@ log_result <- function(res) {
   invisible(res)
 }
 
-# After the apps: the shared package store, the patches to shinylive's
-# JavaScript, and the host's limits. `local_builds` must cover every app in the
+# After the apps: the shared package store, each app's package list,
+# shinystatic's service worker, and the host's limits. `local_builds` must cover every app in the
 # folder, not only the ones built this time (they share one package store).
 finish_site <- function(export_dir, local_builds = character(), cfg = read_config()) {
   if (length(local_builds)) ship_local_packages(export_dir, unique(local_builds), cfg)
   augment_metadata(export_dir)
-  log_ok("shinylive.js: ", patch_shinylive_js(export_dir, cfg))
-  log_ok("shinylive-sw.js: ", patch_service_worker(export_dir))
+  log_ok("package lists for ", write_app_metadata(export_dir), " app(s)")
+  install_site_files(export_dir)
   limits <- check_site_limits(export_dir, cfg)
   for (p in limits$problems) log_err(p)
   log_ok(sprintf("%d files, %.0f MiB, largest %s (%.1f MiB)", limits$files, limits$total_mib,

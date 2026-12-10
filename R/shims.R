@@ -220,13 +220,20 @@ split_runtime_jars <- function(app, staged, cfg = read_config()) {
 #
 # reticulate's API is synchronous, and an app may call import("numpy") at the
 # top of app.R. Pyodide can then answer synchronously (it runs in the webR
-# worker), but only once it has booted, which is asynchronous. So for these
-# backends the export carries _gallery_boot.R, and the patched shinylive.js
-# (boot_patch() in export.R) sources it until it answers "ready" before the
-# app's first request, which is what sources app.R. CheerpJ is here too: its JVM
-# starts with the page, and ghroute's .onLoad() already makes Java calls.
+# worker), but only once it has booted, which is asynchronous: it needs the
+# worker to be idle, so R cannot simply wait for it. CheerpJ is here too: its
+# JVM starts with the page, and ghroute's .onLoad() already makes Java calls.
+#
+# So for these backends app.R starts with a check (boot_wrap_lines()): it
+# sources _gallery_boot.R, which starts the runtimes and answers "pending",
+# "ready" or "error: ...". While pending, app.R returns a stand-in app
+# (_shinystatic_wait.R) instead of running the app's code. Its page reloads
+# itself every few hundred milliseconds, which leaves the worker idle in
+# between; once the runtimes are up it sources app.R again, now running the
+# app's code, and hands every request to that app.
 BOOT_BACKENDS <- c("pyodide", "cheerpj")
 BOOT_FILE <- "_gallery_boot.R"
+WAIT_FILE <- "_shinystatic_wait.R"
 
 boot_file_lines <- function(id, runs) {
   boot <- Filter(function(r) isTRUE(r$backend %in% BOOT_BACKENDS), runs)
@@ -236,18 +243,87 @@ boot_file_lines <- function(id, runs) {
   calls <- vapply(boot, function(r) sprintf("    get(\".gallery_boot\", envir = asNamespace(%s))()",
                                             encodeString(r$package %||% r$name, quote = '"')), character(1))
   c(
-    "# Added by the gallery build. shinylive sources this before app.R and waits until",
-    "# it answers \"ready\": it starts the runtimes the app needs before its code runs",
-    "# (see BOOT_BACKENDS in the shinystatic package). It is not part of the app.",
+    "# Added by shinystatic. app.R sources this first: it starts the runtimes the app",
+    "# needs and answers \"pending\", \"ready\" or \"error: ...\" (see BOOT_BACKENDS in the",
+    "# shinystatic package). It is not part of the app.",
     env,
     "local({",
     "  states <- c(",
     paste(calls, collapse = ",\n"),
     "  )",
     "  bad <- states[startsWith(states, \"error\")]",
+    "  if (length(bad)) message(\"shinystatic: runtime boot: \", bad[1])",
     "  if (length(bad)) bad[1] else if (any(states == \"pending\")) \"pending\" else \"ready\"",
     "})"
   )
+}
+
+# app.R for an app with boot runtimes: the app's own code runs only once the
+# runtimes are up. Wrapping it in `else { }` keeps its top level: braces do not
+# make a new environment, and the value of the last expression (the app) is
+# still what the file returns.
+boot_wrap_lines <- function(body) {
+  c(
+    "# ---- shinystatic: the runtimes first, then the app -----------------------------",
+    "# Until the runtimes are up, this file returns a stand-in app that sources it",
+    "# again once they are (_shinystatic_wait.R).",
+    sprintf(paste0("if (!isTRUE(getOption(\"shinystatic.started\")) && ",
+                   "identical(source(%s, local = new.env())$value, \"pending\")) source(%s, local = new.env())$value else {"),
+            encodeString(BOOT_FILE, quote = '"'), encodeString(WAIT_FILE, quote = '"')),
+    paste0("# ", strrep("-", 77)),
+    body,
+    "}"
+  )
+}
+
+# The stand-in app. Its page says the app is starting and reloads itself; each
+# request asks _gallery_boot.R again, and once that answers anything but
+# "pending" (or after five minutes), app.R is sourced again through
+# shiny::shinyAppFile(), with the option shinystatic.started set so it runs the
+# app's code, and every request goes to the app it returns.
+wait_file_lines <- function() {
+  r"---(# Added by shinystatic: the stand-in app while the runtimes start (see app.R).
+local({
+  dir <- getwd()
+  t0 <- Sys.time()
+  app <- NULL
+  state <- function() {
+    if (difftime(Sys.time(), t0, units = "secs") > 300) {
+      message("shinystatic: the runtimes did not start in 5 minutes; starting the app anyway")
+      return("timeout")
+    }
+    source(file.path(dir, "_gallery_boot.R"), local = new.env())$value
+  }
+  real <- function() {
+    if (is.null(app)) {
+      # app.R then runs the app's code, whatever the runtimes' state.
+      options(shinystatic.started = TRUE)
+      app <<- shiny::shinyAppFile(file.path(dir, "app.R"))
+      if (is.function(app$onStart)) app$onStart()
+    }
+    app
+  }
+  page <- paste0(
+    "<!doctype html><html lang='en'><meta charset='utf-8'><title>Starting</title>",
+    "<body style='font-family: system-ui, sans-serif; color: #555; padding: 2rem'>",
+    "<p>Starting the app's runtimes&hellip;</p>",
+    "<script>setTimeout(function () { location.reload(); }, 300);</script></body></html>")
+  structure(class = "shiny.appobj", list(
+    httpHandler = function(req) {
+      if (is.null(app) && identical(state(), "pending")) {
+        if (identical(req$PATH_INFO, "/")) return(shiny::httpResponse(200L, "text/html; charset=UTF-8", page))
+        return(shiny::httpResponse(503L, "text/plain; charset=UTF-8", "The app is starting."))
+      }
+      real()$httpHandler(req)
+    },
+    serverFuncSource = function() real()$serverFuncSource(),
+    staticPaths = list(),
+    onStart = NULL,
+    onStop = function() if (!is.null(app) && is.function(app$onStop)) app$onStop(),
+    options = list()
+  ))
+})
+)---"
 }
 
 # ---- Pyodide, self-hosted ---------------------------------------------------
