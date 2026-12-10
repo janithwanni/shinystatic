@@ -13,7 +13,9 @@ linked, it is one of the apps in
 CI exports those apps and checks each one in Chrome on every change.
 
 Start every case the same way: run `assess()` on the app. It tells you which
-of the cases below apply.
+of the cases below apply, and the line starting with `→` under each problem
+says what to do about it. If a problem points at a tool (Node.js, Chrome,
+Docker), `doctor()` says whether that tool is installed and how to get it.
 
 ## An app that uses CRAN packages
 
@@ -26,7 +28,7 @@ and the export bundles them.
 **Packages loaded indirectly.** Some packages are loaded by other code at run
 time rather than by `library()`, for example a plotly helper that a theme
 calls. With Node.js and Chrome installed, the build runs the app once natively
-and records what it loads. Without them, or if something is still missing in
+and records what it loads (`doctor()` tells you whether they are found). Without them, or if something is still missing in
 the browser, name the package yourself:
 
 ```yaml

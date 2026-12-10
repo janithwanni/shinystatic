@@ -39,7 +39,30 @@ rx --from janithwanni/shinystatic shinystatic --help
 ```
 
 Every function in this guide has a command of the same name:
-`shinystatic assess`, `shinystatic export` and `shinystatic serve`.
+`shinystatic assess`, `shinystatic export`, `shinystatic serve` and
+`shinystatic doctor`.
+
+Then check what the build can use on your machine:
+
+```{r}
+shinystatic::doctor()
+```
+
+```
+── shinystatic doctor ──
+✔ R: R 4.6.0 (the page runs webR's R 4.6)
+✔ webR packages: repo.r-wasm.org is reachable
+✔ Work folder: ~/Library/Caches/org.R-project.R/R/shinystatic
+✔ git: Inside a git repository, only the files git would commit are shipped
+! Node.js: Not found. It runs the app once natively to find packages it loads indirectly.
+  → Install Node.js (https://nodejs.org). Without it, packages the app loads only indirectly are not found: list them under `port: hints:` in _shinystatic.yml.
+...
+── Summary ──
+✔ Ready to export. Tools marked ! are optional: the build works without them, with the limits given.
+```
+
+Items marked `✖` must be fixed before an export. Items marked `!` are
+optional tools, described below.
 
 ### Optional tools
 
@@ -75,6 +98,17 @@ then reports three kinds of finding:
   to a web API that may not allow requests from a browser.
 - **Notes** (`ℹ`): what the build will do for you, such as shipping a
   package from your library or running rJava on the JVM in the page.
+
+Each blocking problem and each warning is followed by a line starting with
+`→` that says what to do about it:
+
+```
+✖ system()/system2() raise an error under Emscripten: app.R:6: system("ls")
+  → Do that work at build time with a `port: prebuild:` script, or replace the file that calls it with `port: overlay:`.
+```
+
+At the end, `assess()` gives the command to run next: the export when the
+app can run, or the same check again once you have fixed what blocks it.
 
 The command-line version exits with status 1 when an app is blocked, so it can
 guard a CI job.
@@ -215,6 +249,24 @@ port:
 
 The [use cases guide](use-cases.html) shows each setting in context. The full
 list is in the [README](https://github.com/janithwanni/shinystatic#_shinystaticyml).
+A setting shinystatic does not know (a typo such as `serv:` for `serve:`, or
+`serve:` outside `files:`) is reported as a warning, with the setting you
+probably meant.
+
+## When something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `There is no folder …` or `… has no app.R` | Give the folder that holds `app.R` (or `ui.R` and `server.R`). The error names any app folders it finds inside the one you gave. |
+| `… is not valid YAML` | Fix `_shinystatic.yml` at the line the error names. Indent with spaces, not tabs. |
+| `… is not installed, and has no WebAssembly build` | Check the spelling. A package from GitHub or a folder of yours goes under `install:`. |
+| `No WebAssembly build of …` for a package with compiled code | Start Docker and export again; `doctor()` says whether it is running. |
+| The app works natively but part of it is empty in the browser | It probably loads a package indirectly. Install Node.js, npm and Chrome so the build can find it, or list it under `port: hints:`. |
+| A blank page when you open `index.html` | Preview with `serve()`: shinylive needs https or localhost. |
+| `Could not listen on port …` | Another program is using the port: the error gives a free one to try. |
+
+`doctor()` (`shinystatic doctor`) checks every tool the build uses and says
+how to get the ones that are missing.
 
 ## Where to go next
 
@@ -223,4 +275,4 @@ list is in the [README](https://github.com/janithwanni/shinystatic#_shinystaticy
 - [shinystatic, shinylive and Quarto Live](comparison.html): which tool fits
   which job.
 - [Reference](../reference/index.html): every argument of `assess()`,
-  `export()` and `serve()`.
+  `export()`, `serve()` and `doctor()`.

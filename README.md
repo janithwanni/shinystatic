@@ -43,12 +43,16 @@ uv tool install r-lib-ir
 Then, from the folder that holds your app:
 
 ```sh
+rx --from janithwanni/shinystatic shinystatic doctor
 rx --from janithwanni/shinystatic shinystatic assess myapp
 rx --from janithwanni/shinystatic shinystatic export myapp -o site
 rx --from janithwanni/shinystatic shinystatic serve site
 ```
 
-- `assess` reports what would stop the app or limit it. It exports nothing.
+- `doctor` checks the tools the build uses (R, network access, git, Node.js,
+  Chrome, Docker) and says how to get any that are missing.
+- `assess` reports what would stop the app or limit it, each problem with a
+  line saying what to do about it. It exports nothing.
 - `export` writes `site/myapp/`, plus one shared copy of shinylive and the
   packages. Export more apps into the same folder, or several at once with
   `export app1 app2 -o site`. `--clean` empties the folder first.
@@ -62,6 +66,7 @@ From R the same commands are functions:
 
 ```r
 pak::pak("janithwanni/shinystatic")
+shinystatic::doctor()
 shinystatic::assess("myapp")
 shinystatic::export("myapp", dest = "site")
 shinystatic::serve("site")
@@ -75,6 +80,10 @@ GitHub Pages serves a project site, under `/<repo>/`:
 ```r
 shinystatic::serve("site", base = "/myrepo/")
 ```
+
+Preview with `serve()` rather than a host's own development server:
+`wrangler pages dev`, for one, does not answer range requests, so rJava apps
+fail under it even though they work on Cloudflare Pages.
 
 ## What you need
 
@@ -108,6 +117,16 @@ build is careful about what it copies:
 3. Local paths and your user name are removed from the shipped copies of your
    packages. The export warns about any public file that still has your
    home folder's path in it.
+
+4. A `DESCRIPTION` in the app's folder is shipped, and shinylive reads it.
+   A package that only `DESCRIPTION` lists, that no code of the app loads,
+   and that has no WebAssembly build (arrow for a `data-raw/` script, say) is
+   left out of the shipped copy, so it doesn't stop the app. An app that
+   calls `load_all()` keeps every package it lists.
+5. R data files (`.rds`, `.rda`, `.RData`) are read once at build time. One
+   that needs a package to load, which the app won't have in the browser,
+   blocks the export: arrow's columns, for example, are ALTREP vectors that
+   load as empty vectors without arrow.
 
 All app files go into one `app.json`, which is downloaded before the app
 starts and must fit the host's per-file limit (25 MiB by default). Large
@@ -149,7 +168,9 @@ port:                   # for apps that need changes to run in a browser
 trace: false            # skip the native run that finds indirectly loaded packages
 ```
 
-Relative paths resolve against the app's folder. R still sees a served or
+A setting shinystatic does not know, such as a typo (`serv:`) or a setting in
+the wrong section, is reported as a warning naming the setting you probably
+meant. Relative paths resolve against the app's folder. R still sees a served or
 mounted file at its usual path, so `readRDS("data/x.rds")` and
 `sf::read_sf()` work unchanged. The browser downloads it the first time R
 reads it.
@@ -287,7 +308,10 @@ are defined nowhere (2026-12), and those are built in Docker instead.
 
 Some of these can be worked around with `port:`. Snapshot a database at
 build time with `prebuild:`, or replace a server-only function with
-`overlay:`.
+`overlay:`. arrow has no WebAssembly build that loads in webR; an app that
+only reads parquet files with it can have them converted to `.rds` by a
+`prebuild:` script, which reads them with `options(arrow.use_altrep = FALSE)`
+set and points the staged app at the new files.
 
 ## Versions
 
@@ -301,8 +325,9 @@ routes) and then loads shinylive.
 
 `tests/` holds the unit tests. `e2e/` exports a set of apps covering base R,
 a local package, a compiled package from R-universe, rJava (with RJDBC and
-xlsx), reticulate and V8 (with jsonvalidate, js and rmapshaper) into one
-site, then opens each in Chrome and checks what the app reports:
+xlsx), reticulate and V8 (with jsonvalidate, js and rmapshaper), lazily served
+data files and an HTML dependency sent while the app runs (as
+`leaflet::leafletProxy()` sends its plugins) into one site, then opens each in Chrome and checks what the app reports:
 
 ```sh
 Rscript e2e/run.R e2e/site

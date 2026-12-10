@@ -251,8 +251,8 @@ auto_hints <- function(app, staged, assessment, cfg, db, builtin, hazards, round
 # Report entries for what auto_hints() found.
 traced_problems <- function(found) {
   out <- list()
-  add <- function(severity, id, reason, detail = NULL) {
-    out[[length(out) + 1]] <<- list(severity = severity, id = id, reason = reason, detail = detail)
+  add <- function(severity, id, reason, detail = NULL, fix = NULL) {
+    out[[length(out) + 1]] <<- list(severity = severity, id = id, reason = reason, detail = detail, fix = fix)
   }
   if (length(found$hints)) {
     add("info", "trace:hints", sprintf("Loaded indirectly when the app ran natively, so bundled too: %s",
@@ -261,7 +261,8 @@ traced_problems <- function(found) {
   for (p in found$no_wasm) {
     add("warn", paste0("trace:missing:", p),
         sprintf("The app loads %s when it runs natively, but there is no WebAssembly build of %s", p, p),
-        "Whatever uses it will probably fail in the browser")
+        "Whatever uses it will probably fail in the browser",
+        sprintf("Find which part of the app uses %s (the trace runs it as a visitor would), and drop or replace that part with `port: overlay:`.", p))
   }
   for (p in found$blocked) {
     add("info", paste0("trace:hazard:", p),
@@ -274,7 +275,10 @@ traced_problems <- function(found) {
         "If part of the app does need one, list it under port: hints: in _shinystatic.yml")
   }
   if (!is.null(found$error)) {
-    add("info", "trace:incomplete", "The native run used to find indirectly loaded packages did not finish cleanly", found$error)
+    add("info", "trace:incomplete", "The native run used to find indirectly loaded packages did not finish cleanly", found$error,
+        if (grepl("^skipped:", found$error)) c(
+          sprintf("%s says which tools are missing. Without the native run, list packages the app loads only indirectly under `port: hints:` in _shinystatic.yml.", cmd_hint("doctor")),
+          "To skip the native run on purpose, add `trace: false` to _shinystatic.yml."))
   }
   out
 }

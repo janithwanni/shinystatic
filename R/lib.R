@@ -81,6 +81,8 @@ log_step <- function(...) { msg <- paste0(...); cli::cli_alert_info("{msg}") }
 log_ok <- function(...) { msg <- paste0(...); cli::cli_alert_success("{msg}") }
 log_warn <- function(...) { msg <- paste0(...); cli::cli_alert_warning("{msg}") }
 log_err <- function(...) { msg <- paste0(...); cli::cli_alert_danger("{msg}") }
+# What to do about the problem just logged, indented under it.
+log_fix <- function(...) { msg <- paste0("  ", cli::symbol$arrow_right, " ", ...); cli::cli_verbatim(msg) }
 
 # Packages that ship with R itself (base priority). They are always present in webR,
 # although some of them (tcltk, parallel forking) do not work there: hazards.yml covers those.

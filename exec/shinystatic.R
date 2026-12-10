@@ -11,6 +11,10 @@
 #|   - shinystatic export myapp --dest site
 #|   - shinystatic export app1 app2 --dest site --clean
 #|   - shinystatic serve site
+#|   - shinystatic doctor
+
+# Hints in messages are written as commands to type here, not R calls.
+options(shinystatic.cli = TRUE)
 
 switch(
   "",
@@ -20,14 +24,14 @@ switch(
   #|   Each app goes into <dest>/<id>/, next to one shared copy of shinylive
   #|   and its packages. Apps already in <dest> are kept unless --clean.
   export = {
-    #| description: App folders (each with app.R, or ui.R and server.R).
+    #| description: App folders (each with app.R, or ui.R and server.R), the current folder if none.
     apps... <- NULL
     #| description: The site folder to write.
     #| short: o
     dest <- "site"
     #| description: Empty the site folder first.
     clean <- FALSE
-    res <- shinystatic::export(apps..., dest = dest, clean = clean)
+    res <- shinystatic::export(if (length(apps...)) apps... else ".", dest = dest, clean = clean)
     if (any(vapply(res, function(r) identical(r$status, "blocked"), logical(1)))) quit(status = 1)
   },
 
@@ -37,9 +41,9 @@ switch(
   #|   runtimes an app needs (Java, Python, V8), files over the host's limits.
   #|   Nothing is exported.
   assess = {
-    #| description: App folders.
+    #| description: App folders, the current folder if none.
     apps... <- NULL
-    res <- shinystatic::assess(apps...)
+    res <- shinystatic::assess(if (length(apps...)) apps... else ".")
     if (any(vapply(res, function(r) identical(r$status, "blocked"), logical(1)))) quit(status = 1)
   },
 
@@ -57,5 +61,14 @@ switch(
     #| description: Path to serve the site under, e.g. /myrepo/ as on GitHub Pages.
     base <- "/"
     shinystatic::serve(if (is.null(site)) "site" else site, port = port, base = base)
+  },
+
+  #| title: Check the tools the build uses
+  #| description: >-
+  #|   R, network access to webR's packages, git, Node.js, npm, Google Chrome
+  #|   and Docker: what each is for, and how to get the ones that are missing.
+  doctor = {
+    res <- shinystatic::doctor()
+    if (any(res$status == "missing")) quit(status = 1)
   }
 )

@@ -47,6 +47,60 @@ if (!sw.controller) {
   if (!claimed) location.reload();
 }
 
+// HTML dependencies that arrive in a custom message, such as the marker-cluster
+// plugin that leaflet::leafletProxy() adds while the app runs, are rendered
+// by Shiny's synchronous renderDependencies(), whose jQuery loads each script
+// with a synchronous XHR. shinylive's service worker answers an app's requests
+// through this page, and that XHR blocks the page's main thread (the app's
+// frame shares it), so the browser sends the request to the network instead,
+// where the path does not exist: the script 404s and the call that needs it
+// fails. Shiny awaits Shiny.oncustommessage before a message's handlers run.
+// Rendering the message's dependencies there with renderDependenciesAsync(),
+// which adds script tags that do go through the service worker, registers
+// them, and the handler's own synchronous render then skips them.
+function htmlDependenciesIn(value, found = [], depth = 0) {
+  if (!value || typeof value !== "object" || depth > 8) return found;
+  if (Array.isArray(value)) {
+    for (const v of value) if (v && typeof v === "object") htmlDependenciesIn(v, found, depth + 1);
+    return found;
+  }
+  if (typeof value.name === "string" && typeof value.version === "string" &&
+      value.src && typeof value.src.href === "string" && value.script) {
+    found.push(value);
+    return found;
+  }
+  for (const k of Object.keys(value)) htmlDependenciesIn(value[k], found, depth + 1);
+  return found;
+}
+
+function hookShiny(win) {
+  const shiny = win.Shiny;
+  if (!shiny || typeof shiny.renderDependenciesAsync !== "function") return;
+  const current = shiny.oncustommessage;
+  if (current && current.__shinystatic) return;
+  const hook = async (message) => {
+    const deps = htmlDependenciesIn(message);
+    if (deps.length) await shiny.renderDependenciesAsync(deps);
+    if (current) await current(message);
+  };
+  hook.__shinystatic = true;
+  shiny.oncustommessage = hook;
+}
+
+// shinylive puts the app in a same-origin frame (and a new one when the app
+// restarts). Shiny reads oncustommessage for each message, and custom messages
+// only come after Shiny has connected, so hooking soon after shiny.js has run
+// is in time.
+setInterval(() => {
+  for (const frame of document.querySelectorAll("iframe")) {
+    try {
+      if (frame.contentWindow) hookShiny(frame.contentWindow);
+    } catch {
+      // A cross-origin frame: not an app.
+    }
+  }
+}, 20);
+
 if (sw.controller) {
   // Shared with the runtime host scripts (jvm-host.js, js-host.js), which run first.
   window.__shinystaticToken = window.__shinystaticToken ||

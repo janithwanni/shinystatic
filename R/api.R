@@ -25,9 +25,8 @@
 #' @return The build result of each app, invisibly.
 #' @export
 export <- function(app = ".", dest = "site", clean = FALSE) {
-  specs <- lapply(app, app_spec)
-  ids <- vapply(specs, `[[`, "", "id")
-  if (anyDuplicated(ids)) stop("Two apps would share the folder ", ids[duplicated(ids)][1], "; set `id:` in _shinystatic.yml")
+  specs <- app_specs(app)
+  dest_given <- dest
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
   dest <- normalizePath(dest)
   if (clean) unlink(list.files(dest, full.names = TRUE, all.files = TRUE, no.. = TRUE), recursive = TRUE)
@@ -43,7 +42,7 @@ export <- function(app = ".", dest = "site", clean = FALSE) {
   results <- list()
   for (s in specs) {
     cli::cli_h2(s$id)
-    res <- with_base(s$base, build_app(s$app, cfg, "build", ctx))
+    res <- with_config_problems(with_base(s$base, build_app(s$app, cfg, "build", ctx)), s$problems)
     log_problems(res, c("block", "warn"))
     log_result(res)
     results[[s$id]] <- res
@@ -54,7 +53,7 @@ export <- function(app = ".", dest = "site", clean = FALSE) {
   for (id in names(results)) add_credit_notice(file.path(dest, id), results[[id]]$source$runtimes)
   write_site_index(dest, record)
   tryCatch(check_public_privacy(dest), error = function(e) log_warn(conditionMessage(e)))
-  cli::cli_alert_info("Serve it with {.code shinystatic::serve(\"{dest}\")} or any static web server (https or localhost).")
+  next_steps(results, "export", vapply(specs, `[[`, "", "given"), dest_given)
   invisible(structure(results, site = site))
 }
 
@@ -69,17 +68,18 @@ export <- function(app = ".", dest = "site", clean = FALSE) {
 #' @return The assessment of each app, invisibly.
 #' @export
 assess <- function(app = ".") {
-  specs <- lapply(app, app_spec)
+  specs <- app_specs(app)
   cfg <- read_config()
   ctx <- site_context(cfg)
   out <- list()
   for (s in specs) {
     cli::cli_h2(s$id)
-    res <- with_base(s$base, build_app(s$app, cfg, "assess", ctx))
+    res <- with_config_problems(with_base(s$base, build_app(s$app, cfg, "assess", ctx)), s$problems)
     log_problems(res)
     log_result(res)
     out[[s$id]] <- res
   }
+  next_steps(out, "assess", vapply(specs, `[[`, "", "given"))
   invisible(out)
 }
 
@@ -97,9 +97,22 @@ assess <- function(app = ".") {
 #'   site the way GitHub Pages serves a project site.
 #' @export
 serve <- function(dest = "site", port = 8008, base = "/") {
-  dest <- normalizePath(dest, mustWork = TRUE)
+  if (!dir.exists(dest)) {
+    ss_abort(sprintf("There is no site folder %s.", dest),
+             sprintf("Export an app into it first: %s", cmd_hint("export", "myapp", dest)))
+  }
+  given <- dest
+  dest <- normalizePath(dest)
+  if (!file.exists(file.path(dest, "index.html")) && !dir.exists(file.path(dest, "shinylive"))) {
+    log_warn(dest, " does not look like a site made by export(): it has no index.html and no shinylive folder")
+  }
   prefix <- url_prefix(base)
-  server <- httpuv::startServer("127.0.0.1", port, list(call = function(req) static_response(dest, prefix, req)))
+  server <- tryCatch(
+    httpuv::startServer("127.0.0.1", port, list(call = function(req) static_response(dest, prefix, req))),
+    error = function(e) ss_abort(sprintf("Could not listen on port %s: %s", port, conditionMessage(e)),
+                                 sprintf("Another program (or an earlier serve) may be using it. Pick another port: %s",
+                                         if (isTRUE(getOption("shinystatic.cli"))) sprintf("shinystatic serve %s --port %d", given, as.integer(port) + 1L)
+                                         else sprintf("shinystatic::serve(%s, port = %d)", deparse(given), as.integer(port) + 1L))))
   on.exit(httpuv::stopServer(server))
   url <- sprintf("http://localhost:%d%s/", port, prefix)
   cli::cli_alert_success("Serving {dest} at {.url {url}} (Ctrl-C to stop)")
@@ -166,24 +179,53 @@ static_response <- function(root, prefix, req) {
 # A HEAD answer: the headers a GET would get, and no body. httpuv sends a
 # file body even for HEAD; the browser then reads those bytes as the start of
 # the next response on the same connection and fails it (an app's lazily
-# loaded data files: Emscripten asks HEAD, then GET).
+# loaded data files: Emscripten asks HEAD, then GET). The body is NULL, not
+# raw(0): httpuv gzips any response with a body when the request accepts gzip
+# (browsers' always do), and gzipped, even an empty body is sent, as a chunk,
+# with the Content-Length dropped. A Content-Encoding: identity header would
+# stop that too, but CheerpJ refuses any response that names an encoding.
 head_only <- function(status, headers, length) {
-  list(status = status, headers = c(headers, list("Content-Length" = sprintf("%.0f", length))), body = raw(0))
+  list(status = status, headers = c(headers, list("Content-Length" = sprintf("%.0f", length))), body = NULL)
+}
+
+# The specs of several apps, checked together before any is built.
+app_specs <- function(app) {
+  if (!length(app)) ss_abort("No app folder given.", sprintf("Name the app's folder: %s", cmd_hint("assess", "myapp")))
+  specs <- lapply(app, app_spec)
+  ids <- vapply(specs, `[[`, "", "id")
+  dup <- ids[duplicated(ids)]
+  if (length(dup)) {
+    same <- vapply(specs[ids == dup[1]], `[[`, "", "given")
+    if (length(unique(vapply(specs[ids == dup[1]], `[[`, "", "base"))) == 1) {
+      ss_abort(sprintf("%s is listed more than once.", same[1]), "Drop the repeats.")
+    }
+    ss_abort(sprintf("%s would all go into the site folder %s/.", paste(same, collapse = " and "), dup[1]),
+             sprintf("Give one of them another name: add a line such as `id: %s-2` to its _shinystatic.yml.", dup[1]))
+  }
+  specs
 }
 
 # An app folder and its _shinystatic.yml as the build expects an app: the same
-# fields as an entry in the gallery's gallery.yml.
+# fields as an entry in the gallery's gallery.yml. `problems` are those found
+# in the settings, reported with the app's own.
 app_spec <- function(dir) {
-  dir <- normalizePath(path.expand(dir), mustWork = TRUE)
+  # A path to app.R (or ui.R, server.R) stands for its folder.
+  given <- if (basename(dir) %in% c("app.R", "ui.R", "server.R") && !dir.exists(dir)) dirname(dir) else dir
+  dir <- locate_app_dir(dir)
   cfg_file <- file.path(dir, "_shinystatic.yml")
-  app <- if (file.exists(cfg_file)) yaml::read_yaml(cfg_file) %||% list() else list()
+  app <- read_app_config(cfg_file)
+  problems <- check_app_config(app, file.path(basename(dir), "_shinystatic.yml"))
+  if (is.null(app$source)) check_app_files(dir, given)
   app$id <- app$id %||% slug(basename(dir))
-  if (!grepl("^[a-z0-9][a-z0-9-]*$", app$id)) stop("id must be lowercase letters, digits and dashes: ", app$id)
+  if (!is.character(app$id) || length(app$id) != 1 || !grepl("^[a-z0-9][a-z0-9-]*$", app$id)) {
+    ss_abort(sprintf("`id: %s` in %s is not a usable folder name.", paste(app$id, collapse = " "), cfg_file),
+             sprintf("Use lowercase letters, digits and dashes, for example `id: %s`.", slug(paste(app$id, collapse = "-"))))
+  }
   app$title <- app$title %||% basename(dir)
   app$source <- app$source %||% list(type = "local", path = dir)
   # The staged copy must not include the build config.
   app$files$exclude <- unique(c(unlist(app$files$exclude), "_shinystatic.yml"))
-  list(id = app$id, app = app, base = dir)
+  list(id = app$id, app = app, base = dir, given = given, problems = problems)
 }
 
 slug <- function(x) {

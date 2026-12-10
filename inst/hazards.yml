@@ -4,7 +4,8 @@
 #           warn   the app may work, but part of it probably will not
 #
 # `check` (packages only) is run by the webR probe (probe/probe-packages.mjs) to
-# confirm the verdict. `autofix` (patterns only) names a fix in builder/R/autofix.R;
+# confirm the verdict. `fix` says what to do about it, and is shown under the
+# problem. `autofix` (patterns only) names a fix in builder/R/autofix.R;
 # when the build applies it, the pattern is reported as a note instead. Verified 2026-12-05 in webR 0.6.0 under Node unless noted.
 
 packages:
@@ -15,38 +16,49 @@ packages:
   callr:
     severity: block
     reason: Starts R subprocesses; webR cannot spawn processes.
+    fix: "Call the function directly in the app's own R session, or compute the result at build time with a `port: prebuild:` script."
     check: callr::r(function() 1 + 1)
   processx:
     severity: block
     reason: Starts subprocesses; webR cannot spawn processes.
+    fix: "Do that work at build time with a `port: prebuild:` script and ship the result."
     check: processx::run("echo", "hi")$stdout
   chromote:
     severity: block
     reason: Drives a Chrome process; not possible in the browser.
+    fix: "Take screenshots or render pages at build time with a `port: prebuild:` script, or replace the code that uses it with `port: overlay:`."
   webshot2:
     severity: block
     reason: Uses chromote to drive Chrome; not possible in the browser.
+    fix: "Take screenshots at build time with a `port: prebuild:` script, or replace the code that uses it with `port: overlay:`."
   webshot:
     severity: block
     reason: Needs PhantomJS; not possible in the browser.
+    fix: "Take screenshots at build time with a `port: prebuild:` script, or replace the code that uses it with `port: overlay:`."
   torch:
     severity: block
     reason: Downloads and links libtorch at run time; not available in WebAssembly.
+    fix: "Compute the model's predictions at build time with a `port: prebuild:` script and ship them as .rds files."
   tensorflow:
     severity: block
     reason: Needs Python (via reticulate).
+    fix: "Compute the model's predictions at build time with a `port: prebuild:` script and ship them as .rds files."
   keras:
     severity: block
     reason: Needs Python (via reticulate).
+    fix: "Compute the model's predictions at build time with a `port: prebuild:` script and ship them as .rds files."
   keras3:
     severity: block
     reason: Needs Python (via reticulate).
+    fix: "Compute the model's predictions at build time with a `port: prebuild:` script and ship them as .rds files."
   RSQLite:
     severity: block
     reason: The WebAssembly build (3.53.3) fails to load in browsers ("could not load dynamic lib ... reading 'value'"), although it loads under Node. Use duckdb or an .rds snapshot instead. Found 2026-12-05 with webR 0.6.0 and 0.6.1 in Chrome; the Node probe cannot catch it.
+    fix: "Use duckdb instead, or save the tables to .rds files at build time with a `port: prebuild:` script and read them with readRDS()."
   tcltk:
     severity: block
     reason: Tcl/Tk is not built into webR.
+    fix: "Replace the Tcl/Tk dialogs with Shiny inputs, or replace the file that uses them with `port: overlay:`."
   V8:
     severity: block
     reason: "The WebAssembly build talks to its worker with webR's synchronous postMessage, which needs a cross-origin-isolated page; the gallery's pages are not, so it fails at the first call. The build runs it on the page's JavaScript engine through the V8 shim (`runtimes: V8:`). Checked 2026-12-08, V8 8.2.0."
@@ -62,82 +74,110 @@ packages:
   curl:
     severity: warn
     reason: Network calls from R need CORS-enabled servers or a proxy in the browser. (They succeed under Node, so the probe cannot confirm this.)
+    fix: &cors-fix "Call only servers that send CORS headers (Access-Control-Allow-Origin), or download the data at build time with a `port: prebuild:` script and read it from the app's folder."
   httr:
     severity: warn
     reason: Network calls from R need CORS-enabled servers or a proxy in the browser.
+    fix: *cors-fix
   httr2:
     severity: warn
     reason: Network calls from R need CORS-enabled servers or a proxy in the browser.
+    fix: *cors-fix
   pins:
     severity: warn
     reason: Remote boards need network access and often credentials, which would be public.
+    fix: &snapshot-fix "Download the data at build time with a `port: prebuild:` script and ship it with the app. Never put credentials in the app's folder."
   googlesheets4:
     severity: warn
     reason: Needs OAuth credentials and network access; credentials would be public.
+    fix: *snapshot-fix
   bigrquery:
     severity: warn
     reason: Needs credentials and network access; credentials would be public.
+    fix: *snapshot-fix
   aws.s3:
     severity: warn
     reason: Needs credentials and network access; credentials would be public.
+    fix: *snapshot-fix
   rsconnect:
     severity: warn
     reason: Deployment tooling; not useful inside the app.
+    fix: "Remove it from the app's code; it is only needed to deploy to a server."
 
 # Regular expressions matched against every .R file in the staged app
 # (comments are stripped first).
+# Packages with no WebAssembly build that apps often use for one small job, and
+# the usual way round them. Added to the "No WebAssembly build" problem.
+missing_hints:
+  arrow: >-
+    If the app only reads parquet or feather files with it, convert them at
+    build time instead: a `port: prebuild:` script that reads them with
+    options(arrow.use_altrep = FALSE) set, saves them with saveRDS(), and
+    edits the staged app to read those with readRDS()
+
 patterns:
   - id: system-call
     regex: '(^|[^A-Za-z0-9._])(system|system2|shell)\s*\('
     severity: block
     reason: system()/system2() raise an error under Emscripten.
+    fix: "Do that work at build time with a `port: prebuild:` script, or replace the file that calls it with `port: overlay:`."
   - id: fork
     # Verified 2026-12-05 in webR 0.6.0: mclapply() fails even with no mc.cores,
     # because detectCores() is NA.
     regex: '\b(mclapply|mcmapply|pvec)\s*\('
     severity: block
     reason: Forking is not available in webR, so these always fail ("unable to fork").
+    fix: "Use lapply() or mapply() instead."
     autofix: parallel-fork
   - id: fork-process
     regex: '\b(mcparallel|mccollect|makeForkCluster)\s*\('
     severity: block
     reason: Forked processes are not available in webR; this code needs rewriting to run sequentially.
+    fix: "Run the work sequentially (lapply(), say); the browser has a single R process."
   - id: cluster
     regex: '\b(makeCluster|makePSOCKcluster|parLapply|clusterApply)\s*\('
     severity: block
     reason: Socket clusters start R processes, which webR cannot do.
+    fix: "Use lapply() in place of parLapply() and drop makeCluster(); the browser has a single R process."
   - id: future-plan
     # Verified 2026-12-05 in webR 0.6.0: plan(multisession) alone falls back to
     # sequential, but plan(multisession, workers = 4) and plan(cluster) error.
     regex: 'plan\s*\(\s*(future::)?(multisession|multicore|cluster|callr)'
     severity: warn
     reason: Multi-process future plans fail in the browser unless they fall back to sequential.
+    fix: "Use plan(sequential) in the browser build."
     autofix: future-plan
   - id: db-connect
     # Embedded JDBC databases (H2, HSQLDB, Derby, SQLite) run inside the JVM in the page.
     regex: 'dbConnect\s*\((?!\s*(RSQLite::)?SQLite\s*\(|\s*(duckdb::)?duckdb\s*\(|[^)]*["'']jdbc:(h2:(?!tcp:|ssl:)|hsqldb:(mem|file|res):|derby:(?!//)|sqlite:))'
     severity: warn
     reason: Only in-browser databases (SQLite, duckdb, or an embedded JDBC database such as H2) work; server databases cannot be reached.
+    fix: &db-fix "Save the tables the app reads to .rds files at build time with a `port: prebuild:` script, or move the data to duckdb."
   - id: pool
     regex: '\b(pool::)?dbPool\s*\('
     severity: warn
     reason: Connection pools are for server databases, which cannot be reached from the browser.
+    fix: *db-fix
   - id: http-call
     regex: '(^|[^$@A-Za-z0-9._])(GET|POST|PUT|PATCH|DELETE|request|req_perform|curl_fetch_memory|curl_download)\s*\(|fromJSON\s*\(\s*["'']https?://'
     severity: warn
     reason: HTTP calls from R need CORS-enabled servers or a proxy in the browser.
+    fix: *cors-fix
   - id: remote-read
     regex: '(read\.(csv|table|delim)|read_csv|fread|readRDS|download\.file)\s*\([^)]*["'']https?://'
     severity: warn
     reason: Remote files must be served with CORS headers to load in the browser.
+    fix: "Download the file at build time with a `port: prebuild:` script, or put a copy in the app's folder and read it by a relative path."
   - id: env-secret
     regex: 'Sys\.getenv\s*\('
     severity: warn
     reason: Environment variables are empty in the browser, and any secret shipped with the app is public.
+    fix: "Give the browser a default, as in Sys.getenv(\"MY_SETTING\", \"default\"). Anything secret cannot be used from a static site."
   - id: absolute-path
     regex: '["''](/Users/|/home/|/srv/|/mnt/|~/|[A-Za-z]:[\\/])'
     severity: block
     reason: Absolute paths outside the app folder do not exist in the browser; put the file in the app folder.
+    fix: "Copy the file into the app's folder and read it by a relative path, such as \"data/file.csv\". For data outside the repository, list it under `files: mount:` in _shinystatic.yml."
   - id: bookmarking
     # Reading the query string (session$clientData$url_search) works: the build
     # patches shinylive.js to pass it on (export.R, query_patch()). Bookmarks do not.
@@ -148,16 +188,19 @@ patterns:
     regex: 'system\.file\([^)]*package\s*=\s*["''](shiny|bslib|htmltools|sass|jquerylib)["'']'
     severity: warn
     reason: webR's built-in copies of shiny, bslib and htmltools leave out extra installed files (shiny's examples/ folder is missing, for one), so system.file() can return "".
+    fix: "Copy the files the app needs into its own folder and read them from there."
   - id: google-fonts-download
     # Found 2026-12-05 with green-burbs: the UI never rendered, so Shiny never connected.
     regex: 'font_google\s*\((?!(?:[^()]|\([^()]*\))*\blocal\s*=\s*FALSE)'
     severity: block
     reason: bslib's font_google() downloads the font files with curl when the page is built. webR has no network for curl, so the app stops before it starts. Use font_google("...", local = FALSE), which lets the browser load the font from Google Fonts.
+    fix: "Add local = FALSE: font_google(\"Inter\", local = FALSE)."
     autofix: google-fonts
   - id: run-app-inside
     regex: '\brunApp\s*\('
     severity: warn
     reason: The app calls runApp() itself; shinylive starts apps from app.R, so this call may need removing.
+    fix: "End app.R with shinyApp(ui, server) rather than runApp()."
 
 # Packages the native trace (builder/R/trace.R) records but the browser never needs:
 # they are native-only conveniences that shiny or another package uses when they

@@ -123,4 +123,5 @@ The tools combine well, because each one's output is a static site:
   app.
 - **Start with shinylive.** Try `shinylive::export()` first. If it works,
   you need nothing else. If it fails, or the app fails in the browser, run
-  `shinystatic::assess()` to see why and what shinystatic can do about it.
+  `shinystatic::assess()` to see why, what shinystatic can do about it, and
+  what to change for the rest.

@@ -54,6 +54,8 @@ build_app <- function(app, cfg = read_config(), cmd = c("build", "assess", "stag
       a$status <- if (any(sev == "block")) "blocked" else if (any(sev == "warn")) "runs-with-warnings" else "runs"
       if (a$status == "blocked") return(a)
     }
+    gone <- strip_description_packages(staged$stage, a$description_unlisted)
+    if (length(gone)) log_step(app$id, ": left out of the shipped DESCRIPTION (no code loads them, no WebAssembly build): ", paste(gone, collapse = ", "))
     ex <- export_app(app, staged, cfg, unlist(a$local_builds))
     a$export <- list(warnings = ex$warnings)
     for (b in ex$blocking) {
@@ -66,9 +68,11 @@ build_app <- function(app, cfg = read_config(), cmd = c("build", "assess", "stag
     a$closure_packages <- vapply(a$packages$closure, function(x) x$package, character(1))
     a
   }, error = function(e) {
-    log_err(conditionMessage(e))
+    # Logged once, with the other problems (log_problems()). A shinystatic_error
+    # carries its own fix; its message has the fix appended, which is dropped here.
+    msg <- if (inherits(e, "shinystatic_error")) sub("\n.*$", "", conditionMessage(e)) else conditionMessage(e)
     list(id = app$id, status = "blocked", problems = list(list(
-      severity = "block", id = "build:error", reason = "The build failed", detail = conditionMessage(e))))
+      severity = "block", id = "build:error", reason = "The build failed", detail = msg, fix = e$fix)))
   })
 }
 
@@ -76,7 +80,11 @@ log_problems <- function(res, severities = c("block", "warn", "info")) {
   for (p in res$problems %||% list()) {
     if (!p$severity %in% severities) next
     f <- switch(p$severity, block = log_err, warn = log_warn, log_step)
-    f(p$reason %||% p$id, if (length(p$detail)) paste0(": ", paste(unlist(p$detail), collapse = "; ")))
+    reason <- p$reason %||% p$id
+    if (length(p$detail)) reason <- sub("[.]$", "", reason)
+    f(reason, if (length(p$detail)) paste0(": ", paste(unlist(p$detail), collapse = "; ")))
+    # Only for what needs doing: a note (info) is information, not a task.
+    if (p$severity != "info") for (x in unlist(p$fix)) log_fix(x)
   }
 }
 

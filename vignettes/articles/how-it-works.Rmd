@@ -211,6 +211,12 @@ edges <- data.frame(
 flow(nodes, edges)
 ```
 
+Before step 1, shinystatic checks what you gave it. The folder must hold
+`app.R`, or `ui.R` and `server.R`; if it doesn't, the error names any app
+folders it finds inside. `_shinystatic.yml` must be valid YAML, and a setting
+shinystatic does not know (a typo such as `serv:`) becomes a warning that
+names the setting you probably meant, rather than being silently ignored.
+
 1. **Stage.** shinystatic copies the app into a private working folder. In a
    git repository it copies only the files git would commit. It never copies
    secrets such as `.Renviron` or `.env`, and it removes your home folder's
@@ -220,7 +226,9 @@ flow(nodes, edges)
    app uses (and the packages those use), and finds calls that cannot work in a
    browser, such as `system()` or a connection to a database server. It also
    checks file sizes against the host's limit. A **blocking** finding stops
-   the export here, with a message saying what to change.
+   the export here. Each blocking finding and each warning is followed by a
+   line starting with `→` that says what to change, and the run ends with the
+   command to run next.
 3. **Install and choose runtimes.** Packages missing from the project library
    are installed, because shinylive reads them from there. If the app uses
    rJava, reticulate or V8, which cannot run in webR, shinystatic swaps in its
@@ -463,16 +471,21 @@ exactly as before.
 
 ## 8. When something goes wrong
 
-Most problems show up in one of three places:
+Most problems show up in one of four places:
 
-1. **`assess()`, before you export.** It reads your code and explains anything
-   that cannot work, with what to change. Run it first, every time.
-2. **The browser's console, after you export.** Open the app with
+1. **`doctor()`, once per computer.** It checks the tools the build uses: R,
+   network access to webR's packages, git, Node.js, npm, Chrome and Docker.
+   For each one that is missing it says what you lose without it and how to
+   get it.
+2. **`assess()`, before you export.** It reads your code and explains anything
+   that cannot work. Under each problem, a line starting with `→` says what
+   to change. Run it first, every time.
+3. **The browser's console, after you export.** Open the app with
    `serve("site")`, then open the developer tools (F12, or right-click and
    choose **Inspect**) and the **Console** tab. Messages from R appear there,
    including errors that would appear in your R console on a server. Lines
    starting with `shinystatic:` come from shinystatic.
-3. **The Network tab.** A file that failed to download (a red line, status
+4. **The Network tab.** A file that failed to download (a red line, status
    404) is usually a data file the app reads from a path that was not
    shipped. List it under `files:` in `_shinystatic.yml`.
 
@@ -498,6 +511,8 @@ points to:
 | Section | Code |
 |---|---|
 | 2. Stage, assess, export | `R/site.R` (`build_app()`), `R/sources.R` (`stage_app()`), `R/assess.R`, `R/export.R` |
+| 2. Checks before the build, fixes, next steps | `R/guide.R`, the `fix:` lines in `inst/hazards.yml` |
+| 8. When something goes wrong | `R/guide.R` (`doctor()`) |
 | 3. Where packages come from | `R/wasm_index.R` (`local_build_info()`), `R/universe.R`, `R/wasm_check.R`, `R/wasm_build.R` |
 | 4. The site folder | `R/export.R` (`write_app_metadata()`, `install_site_files()`) |
 | 5. Opening the app | `inst/site/template/index.html`, `inst/site/files/shinystatic/start.js`, `inst/site/files/shinystatic/sw-site.js` |

@@ -10,6 +10,11 @@ something missing, [open an issue](https://github.com/janithwanni/shinystatic/is
 
 ## Recently done
 
+- **Help when something goes wrong.** Every blocking problem and warning
+  from `assess()` and `export()` now comes with a line saying what to do,
+  and each run ends with the command to run next. A wrong app folder, invalid
+  YAML or an unknown setting in `_shinystatic.yml` is caught before the
+  build, with the likely fix. `doctor()` checks the tools the build uses.
 - **V8 contexts in workers.** Each `v8()` context now runs in a worker the
   page starts, with its own global scope. Promise callbacks run before a call
   returns, and `await = TRUE` works. Packages that deliver results through

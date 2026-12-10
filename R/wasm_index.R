@@ -22,7 +22,9 @@ wasm_index <- function(cfg = read_config(), repo = cfg$wasm_repo, max_age_hours 
         log_warn("Could not refresh the WASM index from ", url, "; using the cached copy")
         return(readRDS(cache))
       }
-      stop("Could not download the WASM package index from ", url)
+      ss_abort(paste0("Could not download webR's package list from ", url, "."),
+               c("The build needs the internet once (the list is then cached for a day): check the connection or proxy settings.",
+                 paste0(cmd_hint("doctor"), " checks what the build can reach.")))
     }
     saveRDS(db, cache)
     return(db)
