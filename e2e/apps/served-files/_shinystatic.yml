@@ -1,0 +1,6 @@
+# Data files the app downloads only when R first reads them (Emscripten lazy
+# files). The browser asks HEAD for each one, then GET, by range for a large
+# one, on a connection it keeps open: this app fails if a server gets either
+# wrong. data/blob.bin (3 MiB) is written by e2e/run.R.
+files:
+  serve: ["data/**"]

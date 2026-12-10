@@ -143,6 +143,7 @@ static_response <- function(root, prefix, req) {
   type <- unname(MIME_TYPES[tools::file_ext(file)])
   if (is.na(type)) type <- "application/octet-stream"
   size <- file.size(file)
+  head <- identical(req$REQUEST_METHOD, "HEAD")
   headers <- list("Content-Type" = type, "Accept-Ranges" = "bytes", "Cache-Control" = "no-cache")
   range <- req$HTTP_RANGE %||% ""
   m <- regmatches(range, regexec("^bytes=([0-9]*)-([0-9]*)$", range))[[1]]
@@ -150,13 +151,24 @@ static_response <- function(root, prefix, req) {
     start <- if (nzchar(m[2])) as.numeric(m[2]) else max(0, size - as.numeric(m[3]))
     end <- if (nzchar(m[2]) && nzchar(m[3])) min(as.numeric(m[3]), size - 1) else size - 1
     if (start >= size || start > end) return(text(416L, "", list("Content-Range" = sprintf("bytes */%.0f", size))))
+    headers <- c(headers, list("Content-Range" = sprintf("bytes %.0f-%.0f/%.0f", start, end, size)))
+    if (head) return(head_only(206L, headers, end - start + 1))
     con <- file(file, "rb")
     on.exit(close(con))
     seek(con, start)
     body <- readBin(con, "raw", end - start + 1)
-    return(list(status = 206L, headers = c(headers, list("Content-Range" = sprintf("bytes %.0f-%.0f/%.0f", start, end, size))), body = body))
+    return(list(status = 206L, headers = headers, body = body))
   }
+  if (head) return(head_only(200L, headers, size))
   list(status = 200L, headers = headers, body = c(file = file))
+}
+
+# A HEAD answer: the headers a GET would get, and no body. httpuv sends a
+# file body even for HEAD; the browser then reads those bytes as the start of
+# the next response on the same connection and fails it (an app's lazily
+# loaded data files: Emscripten asks HEAD, then GET).
+head_only <- function(status, headers, length) {
+  list(status = status, headers = c(headers, list("Content-Length" = sprintf("%.0f", length))), body = raw(0))
 }
 
 # An app folder and its _shinystatic.yml as the build expects an app: the same

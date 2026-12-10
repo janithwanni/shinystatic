@@ -20,6 +20,8 @@ dir.create(work)
 file.copy(c("e2e/apps", "e2e/pkgs"), work, recursive = TRUE)
 apps <- list.dirs(file.path(work, "apps"), recursive = FALSE)
 for (a in apps) file.copy("e2e/check.R", file.path(a, "check.R"), overwrite = TRUE)
+# served-files reads a 3 MiB file by range; it is written here, not kept in git.
+writeBin(as.raw(seq(0, 3 * 1024^2 - 1) %% 251), file.path(work, "apps", "served-files", "data", "blob.bin"))
 
 res <- shinystatic::export(apps, dest = site, clean = TRUE)
 blocked <- names(Filter(function(r) identical(r$status, "blocked"), res))

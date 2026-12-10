@@ -29,3 +29,24 @@ test_that("the static server answers ranges, directories and a base path", {
   expect_equal(url_prefix("/repo/"), "/repo")
   expect_equal(url_prefix("/"), "")
 })
+
+test_that("HEAD gets a GET's headers and no body, so the connection stays usable", {
+  # httpuv sends a file body even for HEAD, and the browser then fails the next
+  # response on that connection: a lazily loaded data file (HEAD, then GET) broke.
+  root <- withr::local_tempdir()
+  writeBin(as.raw(0:99), file.path(root, "x.bin"))
+  head <- function(range = NULL) static_response(root, "", list(PATH_INFO = "/x.bin", REQUEST_METHOD = "HEAD", HTTP_RANGE = range))
+  r <- head()
+  expect_equal(r$status, 200L)
+  expect_equal(r$body, raw(0))
+  expect_equal(r$headers[["Content-Length"]], "100")
+  expect_equal(r$headers[["Accept-Ranges"]], "bytes")
+  r <- head("bytes=10-19")
+  expect_equal(r$status, 206L)
+  expect_equal(r$body, raw(0))
+  expect_equal(r$headers[["Content-Length"]], "10")
+  expect_equal(r$headers[["Content-Range"]], "bytes 10-19/100")
+  # GET is unchanged: the file itself.
+  get <- static_response(root, "", list(PATH_INFO = "/x.bin", REQUEST_METHOD = "GET"))
+  expect_equal(get$body[["file"]], file.path(root, "x.bin"))
+})
