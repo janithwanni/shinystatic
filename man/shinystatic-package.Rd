@@ -8,6 +8,15 @@
 \description{
 Exports Shiny apps as static sites that run entirely in the browser, on shinylive and webR. Beyond what shinylive does, it ships packages with no WebAssembly build (pure-R, local, GitHub and, with Docker, compiled ones), serves large data files on demand and splits files over a host's size limit, and runs apps that use 'rJava', 'reticulate' or 'V8' unchanged, through runtimes in the page: a JVM in WebAssembly ('CheerpJ'), Python ('Pyodide') and the browser's own JavaScript engine. It reports up front what cannot run in a browser, and why. Command line: 'rx shinystatic export myapp -o site'.
 }
+\seealso{
+Useful links:
+\itemize{
+  \item \url{https://janithwanni.github.io/shinystatic/}
+  \item \url{https://github.com/janithwanni/shinystatic}
+  \item Report bugs at \url{https://github.com/janithwanni/shinystatic/issues}
+}
+
+}
 \author{
 \strong{Maintainer}: Janith Wanniarachchi \email{janithcwanni@gmail.com}
 

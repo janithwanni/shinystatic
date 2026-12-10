@@ -5,7 +5,7 @@ build in a shinylive page. A **runtime** supplies one of them in the page:
 
 - **cheerpj**: a JVM;
 - **pyodide**: Python;
-- **js**: the webR worker's own JavaScript engine.
+- **js**: JavaScript contexts, each in a worker the page starts.
 
 A **shim** (`../shims/<Package>/`) is the R side. It is an R package with the
 same name, functions and arguments as the package it replaces, and it passes
@@ -16,7 +16,7 @@ packages it uses: `library(rJava)` in the browser loads the shim.
 | --- | --- | --- |
 | `rJava` | `cheerpj` | synchronous XHR → service worker → JVM worker (below) |
 | `reticulate` | `pyodide` | Pyodide inside the webR worker: a plain function call |
-| `V8` | `js` | the webR worker's engine: one `webr::eval_js()` per call |
+| `V8` | `js` | synchronous XHR → service worker → js worker (see `js/README.md`) |
 
 ## How the build uses them
 
@@ -54,13 +54,13 @@ cross-origin isolation:
 ```
 webR worker (R)                service worker                  JVM worker (CheerpJ)
 .jcall(...)  ── sync XHR ──▶  POST …/__jvm/<token>  ── port ──▶  RJ.call(kind, …)
-             ◀── response ──  (sw-jvm.js)             ◀────────  JSON result
+             ◀── response ──  (sw-runtime.js)         ◀────────  JSON result
 ```
 
 | File | Role |
 | --- | --- |
-| `jvm-host.js` | Added to the app's page. Makes a page token, starts the JVM worker, reads `jvm.json` (written by the export: jars, files, Java version), and hands the service worker a `MessagePort`. If the service worker restarts and asks again (`jvm-port-wanted`), it sends a new port. |
-| `sw-jvm.js` | Appended to the site's `shinylive-sw.js`. Answers `POST …/__jvm/<token>` over that token's port. It waits up to 15 s for a port, then answers 503. |
+| `jvm-host.js` | Added to the app's page. Makes a page token, starts the JVM worker, reads `jvm.json` (written by the export: jars, files, Java version), and hands the service worker a `MessagePort`. If the service worker restarts and asks again (`runtime-port-wanted`), it sends a new port. |
+| `../sw-runtime.js` | Appended to the site's `shinylive-sw.js`, shared with the js runtime. Answers `POST …/__jvm/<token>` and `POST …/__js/<token>` over that token's port. It waits up to 15 s for a port, then answers 503. |
 | `jvm-worker.js`, `index.js` | Boot CheerpJ, load the jars and files, and answer `status` and `call`. |
 | `rj/rj.jar` | `shinystatic.RJ`: one generic entry point that uses reflection. |
 

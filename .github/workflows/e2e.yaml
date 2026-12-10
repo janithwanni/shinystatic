@@ -1,6 +1,7 @@
 # Exports every app in e2e/apps into one static site, then opens each in Chrome
-# and checks what the app reports: base R and local packages, Java (rJava, RJDBC,
-# xlsx), Python (reticulate) and JavaScript (V8).
+# and checks what the app reports: base R, a local package, a compiled package
+# from R-universe, Java (rJava, RJDBC, xlsx), Python (reticulate) and
+# JavaScript (V8). On Linux, macOS and Windows: the export runs on each.
 on:
   push:
     branches: [main]
@@ -13,10 +14,21 @@ permissions: read-all
 
 jobs:
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    name: e2e (${{ matrix.os }})
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      # The build's caches (project library, indexes, R-universe and Docker
+      # builds), in one place on every system.
+      SHINYSTATIC_WORKDIR: ${{ runner.temp }}/shinystatic
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
@@ -28,14 +40,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Cache shinylive and the runtimes' downloads
+      - name: Cache the build's downloads
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cache/shinylive
-            ~/.cache/R/shinylive
-            ~/.cache/R/shinystatic
-          key: e2e-${{ runner.os }}-${{ hashFiles('DESCRIPTION', 'R/**') }}
+          path: ${{ runner.temp }}/shinystatic
+          key: e2e-${{ runner.os }}-${{ hashFiles('DESCRIPTION', 'R/**', 'e2e/apps/**') }}
           restore-keys: e2e-${{ runner.os }}-
       - name: Export the e2e apps
         run: Rscript e2e/run.R e2e/site
@@ -46,11 +55,11 @@ jobs:
           node check.mjs site --timeout 300
       - name: Check under a subpath, as GitHub Pages serves a project site
         working-directory: e2e
-        run: node check.mjs site basic rjava-hello reticulate-hello --base /shinystatic/
+        run: node check.mjs site basic rjava-hello reticulate-hello v8-hello --base /shinystatic/
       - name: Keep the site when it fails
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-site
+          name: e2e-site-${{ matrix.os }}
           path: e2e/site
           retention-days: 7

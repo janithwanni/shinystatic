@@ -1,69 +1,90 @@
-# V8's API on the webR worker's own JavaScript engine (runtimes/js/runtime.js).
+# V8's API on JavaScript contexts in the page (runtimes/js).
 #
 # The real package's WebAssembly build needs a cross-origin-isolated page (it
-# uses webR's synchronous postMessage, which needs SharedArrayBuffer); the
-# gallery's pages are not. Here nothing has to wait: eval_js() is synchronous
-# and the JavaScript runs in the same worker as R. The functions below follow
-# V8 8.x's own R code (v8(), JS(), get_json_output()) so that arguments,
-# conversions and `undefined` behave the same. What differs is listed in
-# runtimes/js/README.md; the shim stops with a clear message for each.
+# uses webR's synchronous postMessage, which needs SharedArrayBuffer); shinylive
+# pages are not. So each context is a worker the page starts, and every call is
+# one synchronous XHR from the webR worker, which the page's service worker
+# forwards to it, as rJava's calls reach the JVM. R blocks for the call and
+# reads the result at once, as with the real V8.
+#
+# A context has its own global scope, and its Promise jobs run before a call
+# answers, so libraries that deliver results through Promises or callbacks
+# (rmapshaper) work, and so does await = TRUE. The functions below follow V8
+# 8.x's own R code (v8(), JS(), get_json_output()) so that arguments,
+# conversions and `undefined` behave the same. What still differs is listed in
+# runtimes/js/README.md.
 
 .STATE <- new.env(parent = emptyenv())
 
-.js <- function(code) get("eval_js", envir = asNamespace("webr"))(code)
+.in_browser <- function() identical(R.version$os, "emscripten")
 
-.runtime_up <- function() {
-  if (isTRUE(.STATE$up)) return(invisible(TRUE))
-  if (!identical(R.version$os, "emscripten")) {
-    stop("V8 (shim): this package only works inside the browser bundle. ",
-         "Install the real V8 for native use.", call. = FALSE)
+# The page's endpoint. The boot step in shinylive.js sets it from the page
+# before app.R runs (window.__shinystaticJs.url).
+.js_url <- function() {
+  url <- Sys.getenv("SHINYSTATIC_JS", "")
+  if (!nzchar(url)) {
+    if (!.in_browser()) {
+      stop("V8 (shim): this package only works inside a shinystatic site. ",
+           "Install the real V8 for native use.", call. = FALSE)
+    }
+    stop("V8 (shim): no JavaScript runtime in this page. The app has to be built with ",
+         "`runtimes: V8: backend: js` so the page starts one.", call. = FALSE)
   }
-  base <- Sys.getenv("GALLERY_RUNTIMES", "")
-  if (!nzchar(base)) {
-    stop("V8 (shim): GALLERY_RUNTIMES is not set. Declare the runtime in _shinystatic.yml (gallery.yml in the gallery): ",
-         "runtimes: { V8: { backend: js } }.", call. = FALSE)
-  }
-  # importScripts() is synchronous in webR's (classic) worker.
-  .js(sprintf("if (!globalThis.__galleryJS) importScripts(new URL(%s, self.location.href).href); 0",
-              .q(paste0(base, "js/runtime.js"))))
-  .STATE$up <- TRUE
-  invisible(TRUE)
+  url
 }
 
 .q <- function(x) encodeString(enc2utf8(as.character(x)), quote = '"')
 
-# One op on runtime.js; returns the decoded {"ok": ...} answer or stops.
-.op <- function(op, ...) {
-  .runtime_up()
-  args <- vapply(list(...), function(a) if (is.numeric(a)) format(a, scientific = FALSE) else .q(a), character(1))
-  out <- jsonlite::fromJSON(.js(sprintf("globalThis.__galleryJS.%s(%s)", op, paste(args, collapse = ", "))),
-                            simplifyVector = FALSE)
-  if (!is.null(out$error)) stop(out$error, call. = FALSE)
-  if (length(out$console)) cat(unlist(out$console), sep = "\n")
-  out
+.post <- function(body) {
+  url <- .js_url()
+  if (.in_browser()) {
+    js <- sprintf(paste0(
+      "(function (u, b) { var x = new XMLHttpRequest(); x.open('POST', u, false); ",
+      "x.setRequestHeader('content-type', 'application/json'); x.send(b); ",
+      "return x.status + '\\n' + x.responseText; })(%s, %s)"), .q(url), .q(body))
+    out <- get("eval_js", envir = asNamespace("webr"))(js)
+  } else {
+    h <- curl::new_handle(post = TRUE, postfields = body)
+    curl::handle_setheaders(h, `content-type` = "application/json")
+    r <- curl::curl_fetch_memory(url, handle = h)
+    out <- paste0(r$status_code, "\n", rawToChar(r$content))
+  }
+  nl <- regexpr("\n", out, fixed = TRUE)
+  list(status = as.integer(substr(out, 1, nl - 1)), body = substr(out, nl + 1, nchar(out)))
 }
+
+# One op on the runtime (runtimes/js/index.js); returns its value or stops.
+# An evaluation's value is {ok, undef, console} or {error, console}.
+.op <- function(op, ...) {
+  msg <- list(op = op, ...)
+  res <- .post(as.character(jsonlite::toJSON(msg, auto_unbox = TRUE, null = "null")))
+  if (!nzchar(res$body)) stop("V8 (shim): the JavaScript request failed (HTTP ", res$status, ")", call. = FALSE)
+  out <- jsonlite::fromJSON(res$body, simplifyVector = FALSE)
+  if (!isTRUE(out$ok)) stop("V8 (shim): ", out$error %||% "the JavaScript runtime failed", call. = FALSE)
+  value <- out$value
+  if (is.list(value)) {
+    if (length(value$console)) cat(unlist(value$console), sep = "\n")
+    if (!is.null(value$error)) stop(value$error, call. = FALSE)
+  }
+  value
+}
+
+`%||%` <- function(a, b) if (is.null(a)) b else a
 
 join <- function(src) paste(src, collapse = "\n")
 
 get_json_output <- function(json, ...) {
-  if (!length(json) || identical(json, "undefined")) invisible() else fromJSON(json, ...)
+  if (!length(json) || identical(json, "undefined")) invisible() else jsonlite::fromJSON(json, ...)
 }
 
 get_str_output <- function(str) if (identical(str, "undefined")) invisible(str) else str
-
-no_await <- function(await) {
-  if (isTRUE(await)) {
-    stop("V8 (shim): await = TRUE needs to wait for a Promise, and the browser bundle ",
-         "cannot block. Resolve the Promise in JavaScript and read the result later.", call. = FALSE)
-  }
-}
 
 v8 <- function(global = "global", console = TRUE, ...) {
   private <- environment()
   context <- NULL
   evaluate_js <- function(src, serialize = FALSE, await = FALSE) {
-    no_await(await)
-    out <- .op("eval", private$context, join(src), if (isTRUE(serialize)) "json" else "string")
+    out <- .op("eval", ctx = private$context, src = join(src),
+               mode = if (isTRUE(serialize)) "json" else "string", await = isTRUE(await))
     get_str_output(if (isTRUE(out$undef)) "undefined" else out$ok)
   }
   this <- local({
@@ -71,7 +92,7 @@ v8 <- function(global = "global", console = TRUE, ...) {
       evaluate_js(src, serialize = serialize, await = await)
     }
     validate <- function(src) {
-      isTRUE(.op("validate", join(src))$ok)
+      isTRUE(.op("validate", src = join(src)))
     }
     call <- function(fun, ..., auto_unbox = TRUE, await = FALSE, simplify = TRUE) {
       stopifnot(is.character(fun))
@@ -79,8 +100,8 @@ v8 <- function(global = "global", console = TRUE, ...) {
       jsargs <- list(...)
       if (!is.null(names(jsargs))) stop("Named arguments are not supported in JavaScript.")
       jsargs <- vapply(jsargs, function(x) {
-        if (is.raw(x)) stop("V8 (shim): raw vectors (typed arrays) are not supported in the browser bundle.", call. = FALSE)
-        if (is.atomic(x) && inherits(x, "JS_EVAL")) as.character(x) else as.character(toJSON(x, auto_unbox = auto_unbox))
+        if (is.raw(x)) stop("V8 (shim): raw vectors (typed arrays) are not supported in the browser.", call. = FALSE)
+        if (is.atomic(x) && inherits(x, "JS_EVAL")) as.character(x) else as.character(jsonlite::toJSON(x, auto_unbox = auto_unbox))
       }, character(1))
       src <- paste0("(", fun, ")(", paste(jsargs, collapse = ","), ");")
       get_json_output(evaluate_js(src, serialize = TRUE, await = await), simplifyVector = simplify)
@@ -94,28 +115,25 @@ v8 <- function(global = "global", console = TRUE, ...) {
     }
     assign <- function(name, value, auto_unbox = TRUE, ...) {
       stopifnot(is.character(name))
-      if (is.raw(value)) stop("V8 (shim): raw vectors (typed arrays) are not supported in the browser bundle.", call. = FALSE)
-      obj <- if (inherits(value, "JS_EVAL")) value else toJSON(value, auto_unbox = auto_unbox, ...)
+      if (is.raw(value)) stop("V8 (shim): raw vectors (typed arrays) are not supported in the browser.", call. = FALSE)
+      obj <- if (inherits(value, "JS_EVAL")) value else jsonlite::toJSON(value, auto_unbox = auto_unbox, ...)
       invisible(evaluate_js(paste("var", name, "=", obj)))
     }
     reset <- function() {
-      if (!is.null(private$context)) .op("reset", private$context)
-      if (is.null(private$context)) {
-        made <- .op("create")
-        private$context <- made$ok
-        if (made$contexts > 1 && !isTRUE(.STATE$warned)) {
-          .STATE$warned <- TRUE
-          warning("V8 (shim): in the browser bundle every V8 context shares one global scope; ",
-                  "this context can see the others' globals.", call. = FALSE)
-        }
-      }
+      # A fresh context, as V8's reset() makes one.
+      if (is.null(private$context)) private$context <- .op("create")
+      else .op("reset", ctx = private$context)
       if (length(global)) evaluate_js(paste("var", global, "= this;", collapse = "\n"))
       invisible()
     }
     console <- function() {
-      stop("V8 (shim): the interactive console is not available in the browser bundle.", call. = FALSE)
+      stop("V8 (shim): the interactive console is not available in the browser.", call. = FALSE)
     }
     reset()
+    # Each context is a worker in the page: stop it when R lets go of the context.
+    reg.finalizer(private, function(e) {
+      if (!is.null(e$context)) tryCatch(.op("destroy", ctx = e$context), error = function(err) NULL)
+    })
     lockEnvironment(environment(), TRUE)
     structure(environment(), class = c("V8", "environment"))
   })
@@ -132,11 +150,11 @@ JS <- function(...) {
 }
 
 engine_info <- function() {
-  list(version = "browser (shiny-gallery shim)", numeric_version = numeric_version("0.0"))
+  list(version = "browser (shinystatic shim)", numeric_version = numeric_version("0.0"))
 }
 
 print.V8 <- function(x, ...) {
-  cat("<V8 context: the browser's JavaScript engine (shiny-gallery shim)>\n")
+  cat("<V8 context: the browser's JavaScript engine (shinystatic shim)>\n")
   cat(paste0(" $", sort(setdiff(ls(x), "reset")), "()"), "\n")
   invisible(x)
 }

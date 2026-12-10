@@ -36,6 +36,7 @@ test_that("package_source reads what pak recorded", {
 test_that("assess does not build without the build option, and says how to", {
   skip_if_not(nzchar(system.file(package = "jsonlite", lib.loc = project_lib())), "jsonlite not installed")
   withr::local_options(shinystatic.wasm_build = FALSE)
+  local_mocked_bindings(universe_build = function(...) list(ok = FALSE, why = "R-universe has no WebAssembly build of it"))
   info <- local_build_info("jsonlite", list(r_minor = "4.6", wasm_build = list(image = "ghcr.io/r-wasm/webr:v0.6.0")))
   expect_false(info$ok)
   expect_match(info$why, "compiled code")

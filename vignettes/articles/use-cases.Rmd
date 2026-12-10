@@ -1,0 +1,274 @@
+---
+title: "Use cases"
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(eval = FALSE, comment = "#>")
+```
+
+This guide goes through the situations shinystatic is built for. Each one
+says what to set up, and what to expect in the browser. Where an example is
+linked, it is one of the apps in
+[`e2e/apps/`](https://github.com/janithwanni/shinystatic/tree/main/e2e/apps).
+CI exports those apps and checks each one in Chrome on every change.
+
+Start every case the same way: run `assess()` on the app. It tells you which
+of the cases below apply.
+
+## An app that uses CRAN packages
+
+**Situation.** A dashboard built with shiny, bslib, ggplot2 and DT.
+
+**What to do.** Nothing beyond the [Get started](shinystatic.html) steps.
+Most popular CRAN packages have WebAssembly builds on the webR repository,
+and the export bundles them.
+
+**Packages loaded indirectly.** Some packages are loaded by other code at run
+time rather than by `library()`, for example a plotly helper that a theme
+calls. With Node.js and Chrome installed, the build runs the app once natively
+and records what it loads. Without them, or if something is still missing in
+the browser, name the package yourself:
+
+```yaml
+# _shinystatic.yml
+port:
+  hints: [plotly]
+```
+
+## An app that uses your own package
+
+**Situation.** The app calls functions from a package you wrote, which is not
+on CRAN, or is on GitHub only.
+
+**What to do.** List it under `install:`. Relative paths are relative to the
+app's folder:
+
+```yaml
+install:
+  - local::../mypkg
+  - myorg/helpers@v1.2
+```
+
+The build installs these into its own library (not yours) on every export,
+so your latest edits are picked up.
+
+**How it gets to the browser.** If the package is pure R, shinystatic ships
+the installed copy. It doesn't matter which R 4.x installed it: a package
+installed under R 4.2 runs in the browser's R 4.6. If your R is newer than the
+browser's, `assess()` warns you. Such a package may call functions the
+browser's R lacks.
+
+If the package has compiled code (C, C++ or Fortran), shinystatic needs a
+WebAssembly build of it. In order, it uses:
+
+1. the build on [repo.r-wasm.org](https://repo.r-wasm.org), webR's own
+   repository, which has most popular CRAN packages;
+2. [R-universe](https://r-universe.dev)'s build, from the package's own
+   universe if it came from GitHub, then from cran.r-universe.dev. It must be
+   the version you installed, and shinystatic first checks that its compiled
+   code will load in webR;
+3. a build made on your machine with
+   [rwasm](https://r-wasm.github.io/rwasm/), if Docker is running.
+
+`assess()` says which one it will use, and why it skipped the others.
+
+*Tested example:* [`universe-package`](https://github.com/janithwanni/shinystatic/tree/main/e2e/apps/universe-package)
+runs TUWmodel, a Fortran package that only R-universe builds.
+
+*Tested example:* [`local-package`](https://github.com/janithwanni/shinystatic/tree/main/e2e/apps/local-package)
+covers byte code, S4 and R6 classes, internal data, installed files and
+`.onLoad`.
+
+## An app with large data
+
+**Situation.** The app reads a 200 MB data file, or a folder of map tiles.
+
+**What to do.** Serve the data next to the app rather than inside it:
+
+```yaml
+files:
+  serve: ["data/**"]
+```
+
+All the app's other files are packed into one `app.json`, which loads before
+the app starts. Served files stay separate. Each one is downloaded the first
+time R reads it, so the app starts quickly and visitors only download what
+they use. R still sees the files at their usual paths, so
+`readRDS("data/trips.rds")` and `sf::read_sf("data/zones.gpkg")` work
+unchanged.
+
+**Data outside the repository.** Data you keep in a cache folder, out of git,
+can be mounted at a path the app reads:
+
+```yaml
+files:
+  mount:
+    - { from: ~/cache/tiles/, to: data/tiles/ }
+```
+
+**Large files.** A file larger than the host's per-file limit blocks the
+export, and `assess()` names it. Raise the limit for hosts that allow more
+(see [File size limits](shinystatic.html#file-size-limits)), or split the data
+into smaller files.
+
+## An app that uses Java
+
+**Situation.** The app reads and writes Excel files with xlsx, queries a
+database through RJDBC, or calls your own `.jar` through rJava.
+
+**What to do.** Nothing. The build sees that rJava is needed, directly or
+through a package, and ships a JVM that runs in the page
+([CheerpJ](https://cheerpj.com/)). In the browser, a stand-in rJava package
+passes each call to that JVM. Calls are synchronous, as on the desktop, so
+neither the app nor xlsx or RJDBC needs changes:
+
+```r
+library(xlsx)
+write.xlsx(df, "out.xlsx", sheetName = "data", row.names = FALSE)
+read.xlsx("out.xlsx", sheetName = "data")
+```
+
+The build finds jars for you: every package's `java/` folder, and any `.jar`
+path written in the app's code. Files are shared between R and Java. When
+Java writes a file R asked for, R can read it after the call.
+
+**What to expect.**
+
+- **Start-up:** the JVM starts while webR loads. Its first call takes 15 to
+  30 seconds on a laptop.
+- **Network:** the JVM runtime loads from CheerpJ's CDN, so these apps need
+  to be online.
+- **Licence:** CheerpJ's Community licence requires a visible "Built with
+  CheerpJ" notice, which the export adds. Check
+  [the licence terms](https://cheerpj.com/) for your use.
+- **Not supported:** native libraries (JNI), sockets, processes, and
+  databases on a server. Embedded databases such as H2 in memory work.
+
+*Tested examples:*
+
+- [`xlsx-roundtrip`](https://github.com/janithwanni/shinystatic/tree/main/e2e/apps/xlsx-roundtrip):
+  write, read, styles and formulas.
+- [`rjdbc-h2`](https://github.com/janithwanni/shinystatic/tree/main/e2e/apps/rjdbc-h2):
+  DBI through RJDBC on an H2 database.
+- [`rjava-api`](https://github.com/janithwanni/shinystatic/tree/main/e2e/apps/rjava-api):
+  33 checks of the rJava API.
+
+## An app that uses Python
+
+**Situation.** The app calls scikit-learn, pandas or your own Python module
+through reticulate.
+
+**What to do.** Nothing. The build reads the Python packages the app imports,
+in R (`import("sklearn")`) and in `.py` files (`import x`), and ships Python
+([Pyodide](https://pyodide.org/)) with those packages:
+
+```r
+library(reticulate)
+sk <- import("sklearn.linear_model")
+m <- sk$LinearRegression()
+m$fit(r_to_py(mtcars["wt"]), mtcars$mpg)
+source_python("helpers.py")
+```
+
+Python sees R's files: a CSV that R writes, pandas can read, and the other way
+round. matplotlib draws to files: save a figure with `plt$savefig()` and
+show it with `renderImage()`.
+
+**What to expect.**
+
+- **Packages:** only Python packages that
+  [Pyodide provides](https://pyodide.org/en/stable/usage/packages-in-pyodide.html)
+  work. `assess()` blocks the app if one is missing. `py_install()` and pip
+  cannot run in the page.
+- **Not supported:** passing R functions to Python.
+
+*Tested example:*
+[`reticulate-sci`](https://github.com/janithwanni/shinystatic/tree/main/e2e/apps/reticulate-sci)
+covers sklearn, scipy, pandas, matplotlib, conversions, Python classes and
+shared files.
+
+## An app that uses JavaScript through V8
+
+**Situation.** The app, or a package it uses, runs JavaScript with V8:
+jsonvalidate, js, or your own `ctx$eval()` calls.
+
+**What to do.** Nothing. V8's own WebAssembly build cannot run in shinylive's
+pages, so a stand-in V8 package runs each context in a worker the page starts,
+and calls it synchronously, as the real V8 does.
+
+**What to expect.** The same as V8, with a few exceptions:
+
+- Each context has its own global scope, and `$reset()` gives a fresh one.
+- Promise callbacks run before a call returns, so packages that deliver
+  results through them work (rmapshaper does), and `await = TRUE` waits for
+  a Promise.
+- Each call takes about a millisecond more than in V8.
+- Not supported: raw vectors, the interactive console, and JavaScript
+  calling back into R.
+
+*Tested example:*
+[`v8-packages`](https://github.com/janithwanni/shinystatic/tree/main/e2e/apps/v8-packages)
+covers the V8 API, separate contexts, Promises, jsonvalidate with ajv, js and
+rmapshaper.
+
+## Part of the app needs a server
+
+Some things cannot happen in a browser: reaching a database server, calling an
+API with a secret key, starting processes. `assess()` names each one. Often
+the app only needs the *result* of that work, and that can be computed when
+you build the site.
+
+**Snapshot at build time.** A `prebuild:` script runs natively before the
+export, with `STAGE_DIR` pointing at the copy of the app that will be shipped.
+For example, `port/snapshot.R` can save a database extract:
+
+```r
+con <- DBI::dbConnect(RPostgres::Postgres(), dbname = "fleet")
+trips <- DBI::dbGetQuery(con, "select * from trips where year = 2026")
+saveRDS(trips, file.path(Sys.getenv("STAGE_DIR"), "data", "trips.rds"))
+```
+
+```yaml
+port:
+  prebuild: port/snapshot.R
+```
+
+**Replace a server-only piece.** `overlay:` copies files over the app's own
+in the shipped copy only. Use it to swap, for example, `R/data.R` (which
+queries the database) for a version that reads `data/trips.rds`:
+
+```yaml
+port:
+  overlay: port/overlay   # port/overlay/R/data.R replaces R/data.R
+```
+
+Your app keeps working as before on a server. The static copy shows the data
+as of the last build, so rebuild on a schedule if it must stay fresh.
+
+## A gallery of many apps
+
+**Situation.** A course, a team or a package author wants all their demo apps
+on one site.
+
+**What to do.** Export them into one folder:
+
+```{r}
+apps <- list.dirs("apps", recursive = FALSE)
+shinystatic::export(apps, dest = "site", clean = TRUE)
+```
+
+The apps share one copy of shinylive and the packages. Each app downloads only
+the packages it uses, not those of every app in the site. `site/index.html`
+links to them all.
+
+## When shinystatic is the wrong tool
+
+A static site cannot keep secrets or shared state. Use a Shiny server
+(Posit Connect, shinyapps.io, your own) when the app:
+
+- needs credentials, or data that not everyone may see;
+- writes data that other visitors should see, such as a shared form or a
+  chat;
+- needs live data that cannot be snapshotted;
+- does heavy computing. The visitor's browser does all the work, in a 32-bit
+  R with a few GB of memory at most.

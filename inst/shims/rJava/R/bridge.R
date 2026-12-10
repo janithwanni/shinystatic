@@ -2,7 +2,7 @@
 #
 # Every Java call is one synchronous request: in the browser a sync XHR from the
 # webR worker to .../__jvm/<token>, answered by the page's service worker, which
-# forwards it to the JVM worker (runtimes/cheerpj: jvm-host.js, sw-jvm.js,
+# forwards it to the JVM worker (runtimes/cheerpj: jvm-host.js, ../sw-runtime.js,
 # jvm-worker.js). The webR worker blocks for the call, ~0.3 ms plus the Java
 # work, so R reads the result at once, as with the real rJava.
 #

@@ -1,0 +1,40 @@
+url: https://janithwanni.github.io/shinystatic/
+
+template:
+  bootstrap: 5
+  light-switch: true
+
+navbar:
+  structure:
+    left: [intro, articles, reference]
+    right: [search, github, lightswitch]
+  components:
+    articles:
+      text: Guides
+      menu:
+        - text: Use cases
+          href: articles/use-cases.html
+        - text: "shinystatic, shinylive and Quarto Live"
+          href: articles/comparison.html
+        - text: Roadmap
+          href: articles/roadmap.html
+
+articles:
+  - title: Guides
+    navbar: ~
+    contents:
+      - articles/shinystatic
+      - articles/use-cases
+      - articles/comparison
+      - articles/roadmap
+
+reference:
+  - title: Build a site
+    desc: Check apps, export them into a static site, and preview it.
+    contents:
+      - assess
+      - export
+      - serve
+  - title: About the package
+    contents:
+      - shinystatic-package

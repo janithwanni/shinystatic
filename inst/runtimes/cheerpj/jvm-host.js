@@ -28,12 +28,12 @@
   const sendPort = (sw) => {
     const ch = new MessageChannel();
     worker.postMessage({ type: "port" }, [ch.port1]);
-    sw.postMessage({ type: "jvm-port", token }, [ch.port2]);
+    sw.postMessage({ type: "runtime-port", token }, [ch.port2]);
   };
   if (!("serviceWorker" in navigator)) return;
   // A restarted service worker has lost its ports and asks for this page's again.
   navigator.serviceWorker.addEventListener("message", (e) => {
-    if (e.data && e.data.type === "jvm-port-wanted" && e.data.token === token && navigator.serviceWorker.controller) {
+    if (e.data && e.data.type === "runtime-port-wanted" && e.data.token === token && navigator.serviceWorker.controller) {
       sendPort(navigator.serviceWorker.controller);
     }
   });

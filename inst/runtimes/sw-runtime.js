@@ -1,6 +1,7 @@
-// Appended to the exported shinylive-sw.js by the build. Answers the rJava
-// shim's synchronous XHRs (POST .../__jvm/<token>) by forwarding them to the
-// page's JVM worker over the MessagePort that page registered for <token>.
+// Appended to the exported shinylive-sw.js by the build. Answers the shims'
+// synchronous XHRs by forwarding them over the MessagePort the page registered
+// for <token>: POST .../__jvm/<token> to the JVM worker (rJava, cheerpj/) and
+// POST .../__js/<token> to the js runtime's worker (V8, js/).
 // Ports live in a global and are lost when the browser stops an idle service
 // worker; the page is then asked for a new one (shinylive keeps its own app
 // ports the same way).
@@ -12,7 +13,7 @@
 
   self.addEventListener("message", (e) => {
     const d = e.data;
-    if (!d || d.type !== "jvm-port" || !e.ports[0]) return;
+    if (!d || d.type !== "runtime-port" || !e.ports[0]) return;
     const port = e.ports[0];
     port.onmessage = (m) => {
       const done = pending.get(m.data.id);
@@ -31,7 +32,7 @@
       waiting.get(token).push(resolve);
     });
     for (const c of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
-      c.postMessage({ type: "jvm-port-wanted", token });
+      c.postMessage({ type: "runtime-port-wanted", token });
     }
     const timeout = new Promise((resolve) => setTimeout(() => resolve(null), 15000));
     return Promise.race([got, timeout]);
@@ -41,13 +42,13 @@
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
   self.addEventListener("fetch", (event) => {
-    const m = /\/__jvm\/([^/?]+)$/.exec(new URL(event.request.url).pathname);
+    const m = /\/__(?:jvm|js)\/([^/?]+)$/.exec(new URL(event.request.url).pathname);
     if (!m || event.request.method !== "POST") return;
     event.respondWith(
       (async () => {
         const msg = await event.request.json();
         const port = await portFor(m[1]);
-        if (!port) return reply({ ok: false, error: "no JVM for this page (reload the page)" }, 503);
+        if (!port) return reply({ ok: false, error: "the runtime for this page is gone (reload the page)" }, 503);
         const id = ++next;
         const answer = await new Promise((resolve) => {
           pending.set(id, resolve);

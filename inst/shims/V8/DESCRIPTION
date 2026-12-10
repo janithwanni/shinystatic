@@ -1,15 +1,15 @@
 Package: V8
 Type: Package
-Title: V8 for the Browser (shiny-gallery shim)
-Version: 8.2.0
+Title: V8 for the Browser (shinystatic shim)
+Version: 8.2.0.1
 Authors@R: person("shiny-gallery", role = c("aut", "cre"), email = "noreply@example.com")
-Description: Presents the V8 package's API on the JavaScript engine of the
-    webR worker (runtimes/js). The WebAssembly build of V8 needs a
-    cross-origin-isolated page, which the gallery does not have; this shim
-    needs nothing of the kind, and every call is synchronous, as in V8. The
-    difference: all contexts share one global scope. It only works inside a
-    shiny-gallery bundle.
+Description: Presents the V8 package's API on JavaScript contexts that the
+    page runs in workers (runtimes/js). The WebAssembly build of V8 needs a
+    cross-origin-isolated page, which shinylive pages are not; this shim
+    needs nothing of the kind, and every call is synchronous, as in V8. It
+    only works inside a site built by shinystatic.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.0)
 Imports: jsonlite
+Suggests: curl

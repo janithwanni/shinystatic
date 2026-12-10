@@ -126,7 +126,35 @@ test_that("the shims refuse loudly outside the browser", {
   expect_equal(e$.gallery_boot(), "ready")
   v8 <- new.env()
   for (f in list.files(ss_resource("shims", "V8", "R"), full.names = TRUE)) sys.source(f, v8)
-  expect_error(v8$v8(), "only works inside the browser bundle")
+  withr::local_envvar(SHINYSTATIC_JS = NA)
+  expect_error(v8$v8(), "only works inside a shinystatic site")
+})
+
+test_that("the V8 shim sends each call to the page's JavaScript runtime", {
+  v8 <- new.env()
+  for (f in list.files(ss_resource("shims", "V8", "R"), full.names = TRUE)) sys.source(f, v8)
+  sent <- list()
+  # A stand-in for runtimes/js: answers as index.js does.
+  v8$.post <- function(body) {
+    m <- jsonlite::fromJSON(body, simplifyVector = FALSE)
+    sent[[length(sent) + 1]] <<- m
+    value <- switch(m$op,
+      create = 7L,
+      reset = TRUE,
+      validate = !grepl("^fun=function \\($", m$src),
+      eval = if (grepl("throw", m$src)) list(error = "Error: boom", console = list())
+             else list(ok = if (m$mode == "json") "[1,2]" else "x", undef = FALSE, console = if (m$mode == "json") list("hi") else list()))
+    list(status = 200L, body = as.character(jsonlite::toJSON(list(ok = TRUE, value = value), auto_unbox = TRUE)))
+  }
+  ctx <- v8$v8()
+  expect_equal(sent[[1]]$op, "create")
+  expect_equal(sent[[2]][c("op", "ctx", "mode", "await")], list(op = "eval", ctx = 7L, mode = "string", await = FALSE))
+  expect_output(expect_equal(ctx$get("p", await = TRUE), 1:2), "hi")
+  expect_true(sent[[3]]$await)
+  expect_equal(sent[[3]]$mode, "json")
+  expect_error(ctx$eval("throw 1"), "boom")
+  ctx$reset()
+  expect_equal(sent[[5]][c("op", "ctx")], list(op = "reset", ctx = 7L))
 })
 
 test_that("apps on CheerpJ carry its required notice", {

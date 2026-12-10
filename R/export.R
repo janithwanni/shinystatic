@@ -58,6 +58,8 @@ export_app <- function(app, staged, cfg = read_config(), local_builds = characte
     n <- finish_jvm_export(file.path(cfg$export_dir, app$id), r, src$served, src$split)
     log_step(app$id, ": JVM in the page, ", length(r$options$jars), " jar(s), ", n, " file(s) for Java")
   }
+  if (any(vapply(staged$runtimes %||% list(), function(r) identical(r$backend, "js"), logical(1))))
+    inject_host(file.path(cfg$export_dir, app$id), "runtimes/js/js-host.js")
   for (r in Filter(function(r) identical(r$backend, "pyodide") && is.null(r$options$indexURL), staged$runtimes %||% list())) {
     py <- stage_pyodide(cfg$export_dir, r$options$packages, cfg)
     log_step("Pyodide ", py$version, ": core", if (length(py$packages)) paste0(" + ", paste(py$packages, collapse = ", ")))
@@ -114,7 +116,7 @@ ship_local_packages <- function(export_dir, pkgs, cfg = read_config()) {
       assets = list(list(filename = file, url = NA_character_, version = info$version)),
       type = "package", ref = paste0("local-build::", p), path = sprintf("packages/%s/%s", p, file)
     )
-    log_ok("Shipped ", switch(info$kind, `wasm-build` = "WebAssembly build",
+    log_ok("Shipped ", switch(info$kind, `wasm-build` = if (identical(info$source, "r-universe")) "R-universe's WebAssembly build" else "WebAssembly build",
                                shim = "shim (runtime-backed package)", "local build"),
            " of ", p, " ", info$version)
   }
@@ -207,10 +209,11 @@ restore_shinylive_js <- function(export_dir, cfg = read_config()) {
 #    Each patch has its own marker, so re-running only applies what is missing.
 PATCH_MARKER <- "# shiny-gallery patch: mount only this app's packages"
 QUERY_MARKER <- "/* shiny-gallery patch: pass the page's query string to the app */"
-BOOT_MARKER <- "/* shiny-gallery patch v2: wait for runtimes that boot before the app */"
+BOOT_MARKER <- "/* shiny-gallery patch v3: wait for runtimes that boot before the app */"
 # Markers of earlier versions of a patch: finding one means the file carries an
 # old patch, so it is restored from the assets and patched afresh.
-OLD_MARKERS <- c("/* shiny-gallery patch: wait for runtimes that boot before the app */")
+OLD_MARKERS <- c("/* shiny-gallery patch: wait for runtimes that boot before the app */",
+                 "/* shiny-gallery patch v2: wait for runtimes that boot before the app */")
 
 # The R code embedded in shinylive.js (inside a template literal): mount only the
 # packages this app needs.
@@ -279,6 +282,10 @@ boot_patch <- function() {
             // The page's JVM (runtimes/cheerpj/jvm-host.js): R calls it at this URL.
             if (window.__shinystaticJvm) {
               await webRProxy.webR.evalRString("Sys.setenv(SHINYSTATIC_JVM = " + JSON.stringify(window.__shinystaticJvm.url) + "); 'ok'");
+            }
+            // The page's JavaScript contexts (runtimes/js/js-host.js), for the V8 shim.
+            if (window.__shinystaticJs) {
+              await webRProxy.webR.evalRString("Sys.setenv(SHINYSTATIC_JS = " + JSON.stringify(window.__shinystaticJs.url) + "); 'ok'");
             }
             const boot = "{ f <- file.path(" + JSON.stringify(appDir) + ", \"_gallery_boot.R\"); " +
               "if (!file.exists(f)) \"ready\" else { " +

@@ -146,8 +146,11 @@ assess_app <- function(app, staged, cfg = read_config(), db = wasm_index(cfg),
   }
   for (p in names(local)) {
     if (isTRUE(local[[p]]$shim)) next  # reported below, with its backend
-    add("info", paste0("local-build:", p), if (identical(local[[p]]$kind, "wasm-build"))
-      sprintf("%s has compiled code and no WebAssembly build on the repos, so it was built from its source with rwasm (%s)", p, local[[p]]$version)
+    add("info", paste0("local-build:", p), if (identical(local[[p]]$source, "r-universe"))
+      sprintf("%s has compiled code and no build on repo.r-wasm.org, so R-universe's WebAssembly build (%s, from %s) is shipped", p, local[[p]]$version, sub("^https://", "", local[[p]]$repo))
+    else if (identical(local[[p]]$kind, "wasm-build"))
+      sprintf("%s has compiled code and no WebAssembly build on the repos, so it was built from its source with rwasm (%s)%s", p, local[[p]]$version,
+              if (!is.null(local[[p]]$universe_why)) paste0(". Not from R-universe: ", local[[p]]$universe_why) else "")
     else sprintf("%s has no WebAssembly build, so the pure-R package installed locally (%s) is shipped instead%s", p, local[[p]]$version,
                  if (!is.null(local[[p]]$note)) paste0(" (", local[[p]]$note, ")") else ""))
     if (isTRUE(local[[p]]$newer)) {

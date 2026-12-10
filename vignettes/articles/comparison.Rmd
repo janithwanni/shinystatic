@@ -1,0 +1,126 @@
+---
+title: "shinystatic, shinylive and Quarto Live"
+---
+
+Three tools run R in the browser with [webR](https://docs.r-wasm.org/webr/),
+and all three produce sites that any static host can serve. They solve
+different problems:
+
+- **[shinylive](https://posit-dev.github.io/r-shinylive/)** exports a Shiny
+  app to static files. It also embeds apps in Quarto documents, and offers an
+  online editor at [shinylive.io/r](https://shinylive.io/r/). Posit maintains
+  it.
+- **[Quarto Live](https://r-wasm.github.io/quarto-live/)** adds interactive
+  code cells and exercises to Quarto documents, in R (webR) and Python
+  (Pyodide). The r-wasm project maintains it.
+- **shinystatic** exports Shiny apps, like shinylive, and builds on it. It
+  adds what an existing app often needs to run in a browser: packages with no
+  WebAssembly build, rJava, reticulate and V8, large data, and a report on
+  what cannot work.
+
+In short: to share **an app**, use shinylive, or shinystatic when shinylive
+can't export it. To make **a document** with code that readers run and edit,
+use Quarto Live.
+
+## At a glance
+
+| | shinylive | Quarto Live | shinystatic |
+|---|---|---|---|
+| **Makes** | A static site from a Shiny app; Shiny apps inside Quarto documents | Quarto HTML documents (`format: live-html`) with runnable code cells | A static site from one or more Shiny apps |
+| **Runs Shiny apps** | Yes | Not documented | Yes, through shinylive |
+| **Readers edit code in the page** | Yes: an optional editor next to the app, and shinylive.io | Yes: every interactive cell is an editor | No: visitors use the app |
+| **Exercises and grading** | No | Yes: hints, solutions and custom grading | No |
+| **R packages** | Packages with a WebAssembly build | Packages with a WebAssembly build, from the webR repository or other repositories you add (such as R-universe) | The same, plus pure-R packages from CRAN, GitHub or a local folder, and compiled ones from R-universe or built with Docker |
+| **Python** | Separate: Shiny for Python apps | Yes, in `{pyodide}` cells | From R, through reticulate |
+| **Java (rJava) and V8** | No | No | Yes |
+| **Large data** | Bundled with the app | Not covered here (see its docs) | Served next to the app and downloaded when first read; files over the host's limit split or reported |
+| **Checks before export** | Not a separate step | Not a separate step | Reports what cannot run in a browser, and why |
+| **Use from** | R, Python, Quarto | Quarto | R, or the command line (`rx`) |
+
+The shinylive and Quarto Live columns describe their documentation as of
+December 2026. Check their sites for changes.
+
+## shinylive
+
+shinylive is the foundation: webR running Shiny, a service worker standing in
+for the server, and `shinylive::export()` to write the site. shinystatic calls
+`shinylive::export()` for every app it builds.
+
+Use shinylive on its own when:
+
+- every package the app uses has a WebAssembly build, which is true for most
+  popular CRAN packages;
+- you want an app inside a Quarto document, with `shinylive-r` code blocks;
+- you want readers to edit the app's code next to the app, or to share an app
+  as a link from [shinylive.io](https://shinylive.io/r/).
+
+shinylive's limits come from webR. Packages must have
+WebAssembly builds, because "it is not possible to install packages from source
+in webR", as [shinylive's documentation](https://posit-dev.github.io/r-shinylive/) quotes webR.
+An app that uses rJava, reticulate or V8 fails at run time. shinylive also
+finds packages by reading the app's code, so a package that the app loads
+indirectly needs a hint, such as an `if (FALSE) library(pkg)` line.
+
+## Quarto Live
+
+Quarto Live is for documents, not apps. A tutorial, a course page or a blog
+post gets code cells that readers can change and run, with output (plots,
+tables, HTML widgets) shown below. Exercises can check readers' answers.
+Cells can also feed Observable JS cells, for reactive documents.
+
+Use Quarto Live when:
+
+- the reader is meant to **write or change code**, not use an app;
+- you teach R or Python and want exercises with feedback;
+- the content is a Quarto document, and the interactive part is a code cell.
+
+Its packages come from the webR repository, or from repositories you add.
+Your own package has to be built for WebAssembly with
+[rwasm](https://r-wasm.github.io/rwasm/) and hosted as a repository first.
+
+## shinystatic
+
+shinystatic is for apps that already work in R and should work on a static
+site without being rewritten. Use it when:
+
+- the app uses your **own package**, or one from GitHub, or a CRAN package
+  with no WebAssembly build on webR's repository. shinystatic ships the
+  installed copy, or for compiled code R-universe's build, or builds it with
+  Docker;
+- the app uses **Java** (xlsx, RJDBC, your own jars), **Python** (through
+  reticulate) or **V8** (jsonvalidate, js);
+- the app reads **large data**, which should be downloaded only when needed;
+- you want to know **before publishing** what will not work, in CI as well as
+  on your laptop;
+- you publish **many apps** on one site, and each should download only its
+  own packages.
+
+What it costs:
+
+- **Larger downloads** for apps that need the extra runtimes. Python adds
+  Pyodide and its packages. Java adds a JVM, which loads from CheerpJ's CDN
+  and takes 15 to 30 seconds to start.
+- **No editor.** The site shows the app only, not its code.
+- **No Quarto integration.** To show an exported app in a document, embed it
+  with an `<iframe>` (below).
+- **A newer, smaller project** than shinylive. Its patches to shinylive's
+  JavaScript are checked against pinned shinylive versions, so a shinylive
+  release can take a shinystatic release to support.
+
+## Using them together
+
+The tools combine well, because each one's output is a static site:
+
+- **An app in a document.** Export the app with shinystatic, publish it, and
+  embed it in a Quarto page:
+
+  ```html
+  <iframe src="https://myname.github.io/apps/fleet/" width="100%" height="600"></iframe>
+  ```
+
+- **A course site.** Teach with Quarto Live exercises, and link to full apps
+  exported with shinystatic. Readers practise the code, then use the finished
+  app.
+- **Start with shinylive.** Try `shinylive::export()` first. If it works,
+  you need nothing else. If it fails, or the app fails in the browser, run
+  `shinystatic::assess()` to see why and what shinystatic can do about it.

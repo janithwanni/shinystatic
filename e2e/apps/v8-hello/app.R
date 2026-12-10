@@ -19,8 +19,7 @@ run_v8 <- function() {
     try_line("call", { ct$eval("function greet(n) { return 'hi ' + n; }"); ct$call("greet", "R") }),
     try_line("json", { ct$assign("df", data.frame(a = 1:2, b = c("x", "y"))); ct$get("df[1].b") }),
     try_line("JS", ct$get(JS("[1, 2, 3].reduce(function (a, b) { return a + b; })"))),
-    # A second context works (in the browser it shares the first one's globals,
-    # see runtimes/js/README.md).
+    # A second context, with its own global scope.
     try_line("contexts", suppressWarnings({ other <- v8(); other$eval("6 * 7") })),
     try_line("validate", c(ct$validate("var f = function (x) { return x; }"), ct$validate("function (")))
   )

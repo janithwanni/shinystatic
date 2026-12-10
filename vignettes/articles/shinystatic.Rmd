@@ -1,0 +1,226 @@
+---
+title: "Get started"
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(eval = FALSE, comment = "#>")
+```
+
+shinystatic turns a Shiny app into a folder of static files. The app then runs
+in the visitor's browser, on [webR](https://docs.r-wasm.org/webr/), and any
+static host can serve it. No R server is involved, so there is nothing to keep
+running, scale or pay for per visitor.
+
+This guide takes one app from your laptop to a public URL. It covers:
+
+1. installing shinystatic;
+2. checking that the app can run in a browser;
+3. exporting it and trying it locally;
+4. publishing it on GitHub Pages or Cloudflare Pages;
+5. the settings file, for the apps that need one.
+
+## 1. Install
+
+shinystatic needs R 4.2 or later. Install it from GitHub:
+
+```{r}
+# install.packages("pak")
+pak::pak("janithwanni/shinystatic")
+```
+
+To use it from the command line instead, install
+[ir](https://opensource.posit.co/blog/2026-07-23_ir-0-1-0/), which provides
+`rx`. rx runs shinystatic from its own library, so nothing is installed into
+yours:
+
+```sh
+uv tool install r-lib-ir
+rx --from janithwanni/shinystatic shinystatic --help
+```
+
+Every function in this guide has a command of the same name:
+`shinystatic assess`, `shinystatic export` and `shinystatic serve`.
+
+### Optional tools
+
+None of these are needed for a plain app. Each one unlocks a feature:
+
+| Tool | What it adds |
+|---|---|
+| **git** | Inside a git repository, only the files git would commit are shipped. Your `.gitignore` keeps caches, outputs and keys out. |
+| **Node.js, npm and Chrome** | The build runs the app once natively, to find packages it loads indirectly (a plotly theme, a DT extension). Without them, list such packages yourself (see [Settings](#the-settings-file)). |
+| **Docker** | Builds packages that have compiled code and no WebAssembly build. |
+
+## 2. Check the app
+
+Say your app lives in `myapp/`, with an `app.R` (or a `ui.R` and a
+`server.R`). Before exporting it, ask whether it can run in a browser:
+
+```{r}
+shinystatic::assess("myapp")
+```
+
+```
+── myapp ──
+✔ myapp: runs (0 blocking, 0 warnings)
+```
+
+`assess()` exports nothing. It reads the app's code and its packages' code,
+then reports three kinds of finding:
+
+- **Blocking** (`✖`): the app cannot work as it is. Examples: a package with
+  no WebAssembly build that shinystatic cannot ship, a `system()` call, or a
+  file over the host's size limit.
+- **Warnings** (`!`): part of the app probably will not work, such as a call
+  to a web API that may not allow requests from a browser.
+- **Notes** (`ℹ`): what the build will do for you, such as shipping a
+  package from your library or running rJava on the JVM in the page.
+
+The command-line version exits with status 1 when an app is blocked, so it can
+guard a CI job.
+
+## 3. Export and try it
+
+```{r}
+shinystatic::export("myapp", dest = "site")
+shinystatic::serve("site")
+```
+
+`export()` writes `site/myapp/`, plus one shared copy of shinylive and of the
+packages. Open <http://localhost:8008/myapp/> to see the app. The first
+visit downloads webR and the packages. Later visits come from the browser's
+cache.
+
+Use `serve()`, not a double click on `index.html`: shinylive needs a
+service worker, and browsers allow those only on https and on localhost.
+
+### Several apps in one site
+
+Export them together, or one after another into the same folder:
+
+```{r}
+shinystatic::export(c("apps/explorer", "apps/forecast"), dest = "site")
+shinystatic::export("apps/report", dest = "site")   # keeps the two above
+```
+
+Each app gets its own folder, named from its folder name (set `id:` to choose
+another). They share one copy of shinylive and the packages, so a second app
+costs little extra space. `site/index.html` links to them all, unless you put
+your own `index.html` there. `clean = TRUE` empties the folder first.
+
+## 4. Publish
+
+The `site` folder is all there is to publish. Any host that serves static
+files over https works.
+
+### GitHub Pages, with GitHub Actions
+
+This workflow exports the app on every push to `main` and publishes the site.
+Save it as `.github/workflows/site.yaml`, then set
+**Settings → Pages → Source** to **GitHub Actions**:
+
+```yaml
+name: site
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          packages: github::janithwanni/shinystatic
+      - run: Rscript -e 'shinystatic::export("myapp", dest = "site")'
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+```
+
+The app will be at `https://<user>.github.io/<repo>/myapp/`. A project site is
+served under `/<repo>/`. To see the site that way before you push:
+
+```{r}
+shinystatic::serve("site", base = "/myrepo/")
+```
+
+### Cloudflare Pages, Netlify, S3
+
+Upload the `site` folder as it is. With Cloudflare's command-line tool:
+
+```sh
+npx wrangler pages deploy site
+```
+
+### File size limits
+
+Hosts limit the size of one file. By default shinystatic keeps every file
+under 25 MiB, Cloudflare Pages' limit. It splits large Java jars into parts,
+and tells you about any other file that is too large. For a host with a higher
+limit (GitHub Pages allows 100 MB), raise it before exporting:
+
+```{r}
+options(shinystatic.config = list(limits = list(max_file_mib = 100)))
+```
+
+### Everything you publish is public
+
+Anyone can download every file in the site, including the app's code and
+data. Do not ship keys, passwords or private data. shinystatic helps:
+
+- It never copies `.Renviron`, `.env*`, `.Rprofile`, `.httr-oauth`,
+  `.netrc`, `*.pem`, `*.key`, `credentials*.json`, `.RData`,
+  `.Rhistory`, `.git`, `rsconnect/` or `renv/`.
+- It removes your home folder's path and user name from the shipped copies of
+  your packages.
+- It stops the export if your home folder's path still appears in any public
+  file.
+
+## The settings file
+
+Most apps need no settings. An app that does gets a `_shinystatic.yml` next to
+its `app.R`. The file itself is never shipped. These are the settings you will
+reach for most:
+
+```yaml
+title: Fleet explorer
+
+install:                 # packages to install first, as pak refs
+  - local::../fleetpkg   # relative to the app's folder
+  - myorg/fleetdata@v2   # from GitHub
+
+files:
+  exclude: ["data-raw/**"]
+  serve: ["data/**"]     # downloaded when R first reads them, not at start-up
+
+port:
+  hints: [plotly]        # packages the app loads indirectly
+```
+
+The [use cases guide](use-cases.html) shows each setting in context. The full
+list is in the [README](https://github.com/janithwanni/shinystatic#_shinystaticyml).
+
+## Where to go next
+
+- [Use cases](use-cases.html): your own packages, large data, Java, Python and
+  JavaScript, and what to do when part of an app needs a server.
+- [shinystatic, shinylive and Quarto Live](comparison.html): which tool fits
+  which job.
+- [Reference](../reference/index.html): every argument of `assess()`,
+  `export()` and `serve()`.

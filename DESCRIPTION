@@ -32,6 +32,9 @@ Suggests:
     curl,
     testthat (>= 3.0.0)
 Config/testthat/edition: 3
+Config/Needs/website: pkgdown, knitr, rmarkdown
+URL: https://janithwanni.github.io/shinystatic/, https://github.com/janithwanni/shinystatic
+BugReports: https://github.com/janithwanni/shinystatic/issues
 SystemRequirements: Optional: git (ships only what git would commit),
     Node.js, npm and Google Chrome (find the packages an app loads
     indirectly by running it), Docker (WebAssembly builds of packages

@@ -1,0 +1,67 @@
+---
+title: "Roadmap"
+---
+
+What is planned for shinystatic, roughly in order. Most items come from
+limits found while testing real apps. To suggest a change of order, or
+something missing, [open an issue](https://github.com/janithwanni/shinystatic/issues).
+
+*Last updated: December 2026.*
+
+## Recently done
+
+- **V8 contexts in workers.** Each `v8()` context now runs in a worker the
+  page starts, with its own global scope. Promise callbacks run before a call
+  returns, and `await = TRUE` works. Packages that deliver results through
+  Promises, such as rmapshaper, now run in the browser.
+- **Compiled packages from R-universe.** A package with compiled code that
+  webR's repository lacks now comes from R-universe's WebAssembly build, when
+  one exists for the installed version and its compiled code will load in
+  webR. Docker is only needed when neither repository has a usable build.
+
+## In progress
+
+- **Browser tests on Windows and macOS.** `R CMD check` already runs on
+  Linux, macOS and Windows. The end-to-end suite, which exports apps and
+  checks each one in Chrome, is being extended from Linux to all three.
+
+## Planned
+
+### Make more apps work
+
+- **Python packages from PyPI.** Only packages that Pyodide ships work today.
+  Pure-Python wheels from PyPI could be installed at build time through
+  micropip, as Quarto Live does.
+
+### Make publishing easier
+
+- **A deploy helper.** A function that writes the GitHub Pages workflow into
+  your repository, or deploys to Cloudflare Pages, tested in CI rather than
+  copied from the guide.
+- **Quarto integration.** A way to embed an app built by shinystatic in a
+  Quarto document, without writing an `<iframe>` by hand.
+- **Packages on R-universe, then CRAN.** Install shinystatic as a binary
+  with `install.packages()`.
+
+### Performance and independence
+
+- **Faster Java start-up.** Start the JVM on the first rJava call rather than
+  with every page, and preload only the jars the app needs. The first call
+  takes 15 to 30 seconds today.
+- **A self-hosted Java runtime.** Java apps load CheerpJ from its CDN, so they
+  need to be online. Hosting it with the site depends on CheerpJ's licence
+  terms.
+- **A download size report.** `assess()` would show each app's first-load
+  size (webR, packages, Python, the JVM), and warn above a limit you set.
+
+### Upkeep
+
+- **Watching shinylive releases.** shinystatic patches shinylive's JavaScript
+  for pinned versions. A scheduled CI job that tries the newest shinylive
+  would catch a breaking release before users do.
+- **Packages built under the next R release.** Packages installed under R
+  4.2 to 4.6 are tested in the browser's R 4.6. One built under R-devel has
+  not been, because no ready-made R-devel image was at hand.
+- **Simpler snapshots of server data.** A setting that saves a database query
+  to a data file at build time, for the common cases that now need a
+  `prebuild:` script.

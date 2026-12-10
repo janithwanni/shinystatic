@@ -12,9 +12,6 @@ packages:
     severity: block
     reason: "Needs a Python installation; webR has none. The build runs it on Pyodide through the reticulate shim (`runtimes: reticulate:`)."
     check: reticulate::py_eval("1+1")
-  rmapshaper:
-    severity: block
-    reason: "mapshaper returns its results asynchronously. The real V8 runs pending JavaScript jobs after each call, but in the browser R holds the worker, so the V8 shim cannot wait for them (verified 2026-12-10 in Chrome)."
   callr:
     severity: block
     reason: Starts R subprocesses; webR cannot spawn processes.

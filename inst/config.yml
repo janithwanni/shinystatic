@@ -6,6 +6,10 @@ r_minor: "4.6"
 shinylive_r: "0.5.0"          # the shinylive R package these patches were written for
 assets_version: null          # shinylive web assets; null = the shinylive R package's default
 wasm_repo: "https://repo.r-wasm.org"
+# Where to look for WebAssembly builds of packages with compiled code that
+# wasm_repo lacks, before building them in Docker. A package installed from
+# GitHub is looked for in its owner's universe first.
+universes: ["https://cran.r-universe.dev"]
 wasm_build:
   # Docker image that builds packages with compiled code for WebAssembly (rwasm).
   # Its tag must match the webR version in the shinylive assets.

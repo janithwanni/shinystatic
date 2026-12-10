@@ -7,14 +7,14 @@ wasm_contrib_url <- function(repo, r_minor) {
 }
 
 # Cached for a day in .gallery/cache, so repeated assessments are fast and offline-tolerant.
-wasm_index <- function(cfg = read_config(), repo = cfg$wasm_repo, max_age_hours = 24) {
+wasm_index <- function(cfg = read_config(), repo = cfg$wasm_repo, max_age_hours = 24, fields = NULL) {
   cache <- ss_work("cache", sprintf("PACKAGES-%s-%s.rds", gsub("[^a-z0-9]+", "_", tolower(repo)), cfg$r_minor))
   dir.create(dirname(cache), recursive = TRUE, showWarnings = FALSE)
   fresh <- file.exists(cache) && difftime(Sys.time(), file.mtime(cache), units = "hours") < max_age_hours
   if (!fresh) {
     url <- wasm_contrib_url(repo, cfg$r_minor)
     db <- tryCatch(
-      utils::available.packages(contriburl = url, filters = list()),
+      utils::available.packages(contriburl = url, filters = list(), fields = fields),
       error = function(e) NULL, warning = function(w) NULL
     )
     if (is.null(db) || nrow(db) == 0) {
@@ -105,9 +105,10 @@ resolve_closure <- function(top, db, builtin, local = list()) {
 #               webR: a binary package is just the installed folder, and R's
 #               lazy-load files are platform independent. Verified 2026-12-05 with a
 #               golem-style package in shinylive 0.10.12 / webR 0.6.0.
-#   compiled    if it has been built for WebAssembly from its source with rwasm in
-#               Docker (wasm_build.R). During `gallery.R build` (option
-#               gallery.wasm_build) the build is made if it is not cached yet.
+#   compiled    if R-universe has a WebAssembly build of the installed version
+#               (universe.R), or else once it has been built from its source
+#               with rwasm in Docker (wasm_build.R). An export (option
+#               shinystatic.wasm_build) downloads or builds it.
 # Returns list(ok, kind = "pure-r" | "wasm-build", version, deps, path, tgz), or
 # list(ok = FALSE, why = ...) when the package cannot be shipped.
 local_build_info <- function(pkg, cfg = read_config()) {
@@ -117,12 +118,19 @@ local_build_info <- function(pkg, cfg = read_config()) {
   if (!nzchar(path)) return(list(ok = FALSE, why = "not installed in the project library"))
   desc <- read.dcf(file.path(path, "DESCRIPTION"))
   if (dir.exists(file.path(path, "libs"))) {
+    u <- universe_build(pkg, cfg)
+    if (u$ok) {
+      return(list(ok = TRUE, kind = "wasm-build", source = "r-universe", repo = u$repo, version = u$version,
+                  deps = desc_deps(desc), path = path, tgz = u$tgz))
+    }
     w <- if (isTRUE(getOption("shinystatic.wasm_build"))) wasm_build_package(pkg, cfg) else wasm_build_lookup(pkg, cfg)
     if (!w$ok) {
       return(list(ok = FALSE, why = if (isTRUE(w$can_build))
-        "it has compiled code; an export builds it for WebAssembly with rwasm in Docker" else w$why))
+        sprintf("it has compiled code, and %s; an export builds it for WebAssembly with rwasm in Docker", u$why)
+        else paste0(w$why, " (and ", u$why, ")")))
     }
-    return(list(ok = TRUE, kind = "wasm-build", version = w$version, deps = desc_deps(desc), path = path, tgz = w$tgz))
+    return(list(ok = TRUE, kind = "wasm-build", version = w$version, deps = desc_deps(desc), path = path, tgz = w$tgz,
+                universe_why = u$why))
   }
   built <- if ("Built" %in% colnames(desc)) unname(desc[1, "Built"]) else ""
   built_minor <- sub("^R ([0-9]+\\.[0-9]+).*$", "\\1", built)

@@ -10,7 +10,9 @@ shinylive alone cannot export:
 
 - **Packages with no WebAssembly build.** Pure-R packages are shipped as
   they are, including your own unpublished ones and GitHub ones. Packages
-  with compiled code are built for WebAssembly in Docker.
+  with compiled code come from [R-universe](https://r-universe.dev)'s
+  WebAssembly builds when one loads in webR, or are built for WebAssembly in
+  Docker.
 - **rJava, reticulate and V8.** Apps that use them run unchanged, on runtimes
   in the page: a JVM in WebAssembly ([CheerpJ](https://cheerpj.com/)),
   Python ([Pyodide](https://pyodide.org/)) and the browser's own JavaScript
@@ -23,6 +25,10 @@ shinylive alone cannot export:
   find the packages it loads indirectly, so they are bundled too.
 - **What cannot work.** Before anything is exported, it reports what cannot
   run in a browser, and why.
+
+Guides: [Get started](https://janithwanni.github.io/shinystatic/articles/shinystatic.html),
+[use cases](https://janithwanni.github.io/shinystatic/articles/use-cases.html), and
+[how it compares with shinylive and Quarto Live](https://janithwanni.github.io/shinystatic/articles/comparison.html).
 
 ## Quick start
 
@@ -37,9 +43,9 @@ uv tool install r-lib-ir
 Then, from the folder that holds your app:
 
 ```sh
-rx --from local::path/to/shinystatic shinystatic assess myapp
-rx --from local::path/to/shinystatic shinystatic export myapp -o site
-rx --from local::path/to/shinystatic shinystatic serve site
+rx --from janithwanni/shinystatic shinystatic assess myapp
+rx --from janithwanni/shinystatic shinystatic export myapp -o site
+rx --from janithwanni/shinystatic shinystatic serve site
 ```
 
 - `assess` reports what would stop the app or limit it. It exports nothing.
@@ -55,7 +61,7 @@ rx --from local::path/to/shinystatic shinystatic serve site
 From R the same commands are functions:
 
 ```r
-pak::pak("local::path/to/shinystatic")
+pak::pak("janithwanni/shinystatic")
 shinystatic::assess("myapp")
 shinystatic::export("myapp", dest = "site")
 shinystatic::serve("site")
@@ -86,7 +92,8 @@ shinystatic::serve("site", base = "/myrepo/")
   `playwright-core` into the work folder. Without them, the build skips this
   step, and you may need to list such packages yourself under `port: hints:`.
 - **Docker** (only for packages with compiled code that have no WebAssembly
-  build).
+  build on repo.r-wasm.org or R-universe, or whose R-universe build cannot
+  load in webR).
 
 ## What is shipped
 
@@ -221,23 +228,24 @@ source_python("stats.py")
   pandas, and the other way round.
 - **Not supported.** R functions cannot be passed to Python.
 
-### V8: the browser's JavaScript engine
+### V8: JavaScript contexts in the page
 
 ```r
 ctx <- V8::v8()
 ctx$eval("var x = [1, 2, 3].map(v => v * 2)")
 ctx$get("x")
+ctx$eval("fetchSomething()", await = TRUE)
 ```
 
 - **Why a shim.** V8's own WebAssembly build needs a cross-origin-isolated
-  page, which shinylive pages are not. So the shim runs the JavaScript on the
-  webR worker's own engine.
-- **Not supported.** All contexts share one global scope. `await = TRUE`,
-  raw vectors and the console are also unsupported. JavaScript that finishes
-  in a later job (a Promise or callback) has not finished when R reads the
-  result: the real V8 runs those jobs after each call, but in the browser R
-  holds the worker until it is done. `rmapshaper` works this way, so
-  `assess` reports it.
+  page, which shinylive pages are not. So each `v8()` context runs in a
+  worker the page starts, and R calls it synchronously, as it calls the JVM.
+- **As in V8.** Each context has its own global scope, and `$reset()` gives
+  a fresh one. Promise callbacks run before a call returns, so packages that
+  deliver results through them (rmapshaper) work, and `await = TRUE` waits
+  for a Promise.
+- **Not supported.** Raw vectors, the interactive console, and JavaScript
+  calling back into R.
 
 ## Settings
 
@@ -252,6 +260,20 @@ For a host with a different per-file limit, set it in R:
 ```r
 options(shinystatic.config = list(limits = list(max_file_mib = 100)))
 ```
+
+Packages with compiled code are looked for in R-universe before they are
+built in Docker: in their own universe when they came from GitHub, then in
+cran.r-universe.dev. To search other universes too (an organisation's, say):
+
+```r
+options(shinystatic.config = list(universes = list(
+  "https://myorg.r-universe.dev", "https://cran.r-universe.dev"
+)))
+```
+
+A build is used only if it is of the version you installed and its compiled
+code will load in webR: some Fortran builds on R-universe need symbols that
+are defined nowhere (2026-12), and those are built in Docker instead.
 
 ## What cannot run in a browser
 
@@ -276,8 +298,9 @@ shinylive's JavaScript are checked against those versions.
 ## Tests
 
 `tests/` holds the unit tests. `e2e/` exports a set of apps covering base R,
-a local package, rJava (with RJDBC and xlsx), reticulate and V8 into one site,
-then opens each in Chrome and checks what the app reports:
+a local package, a compiled package from R-universe, rJava (with RJDBC and
+xlsx), reticulate and V8 (with jsonvalidate, js and rmapshaper) into one
+site, then opens each in Chrome and checks what the app reports:
 
 ```sh
 Rscript e2e/run.R e2e/site
@@ -291,4 +314,9 @@ The apps are exported from a copy outside the repository, because inside a
 git repository shinystatic ships only what git would commit.
 
 Both run in CI: `R CMD check` on Linux, macOS and Windows across R 4.2 to
-R-devel, and the e2e suite on Linux.
+R-devel, and the e2e suite on Linux, macOS and Windows.
+
+## Roadmap
+
+See the [roadmap](https://janithwanni.github.io/shinystatic/articles/roadmap.html)
+for what is planned.

@@ -4,7 +4,7 @@
 // worker can make a synchronous XHR, and the page's service worker can answer it
 // after an asynchronous wait. So the JVM runs in jvm-worker.js (this module),
 // the webR worker blocks on a sync XHR per call, and the service worker
-// (sw-jvm.js) forwards each call here over a MessagePort and returns the reply.
+// (../sw-runtime.js) forwards each call here over a MessagePort and returns the reply.
 // One call costs ~0.3 ms on top of the Java work. See plans/generalize.md.
 //
 // Every call goes through shinystatic.RJ (rj/rj.jar, always on the class path):

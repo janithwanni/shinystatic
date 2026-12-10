@@ -1,5 +1,5 @@
-# V8 and packages built on it (jsonvalidate, js), on the webR
-# worker's own JavaScript engine.
+# V8 and packages built on it (jsonvalidate, js, rmapshaper), on JavaScript
+# contexts the page runs in workers.
 library(shiny)
 library(V8)
 source("check.R")
@@ -23,6 +23,27 @@ run_checks <- function() {
       src <- "function add(first, second) { return first + second; }"
       out <- js::uglify_optimize(src)
       nchar(out) < nchar(src) && ctx$validate(out)
+    }, TRUE),
+    # Each context has its own global scope.
+    check("contexts", {
+      a <- v8(); b <- v8()
+      a$assign("only_a", 1)
+      c(a$eval("typeof only_a"), b$eval("typeof only_a"))
+    }, c("number", "undefined")),
+    check("reset", { ctx$assign("gone", 1); ctx$reset(); ctx$eval("typeof gone") }, "undefined"),
+    # A context R no longer holds is stopped (its worker in the page).
+    check("finalizer", { tmp <- v8(); tmp$eval("1"); rm(tmp); invisible(gc()); ctx$eval("2") }, "2"),
+    # Promises: awaited on request, and their jobs run before a call returns.
+    check("await", ctx$eval("new Promise(function (r) { r(42); })", await = TRUE), "42"),
+    check("promise-jobs", {
+      ctx$eval("var later = 0; Promise.resolve(5).then(function (v) { later = v; });")
+      ctx$get("later")
+    }, 5L),
+    # rmapshaper delivers its result through an asynchronous callback.
+    check("rmapshaper", {
+      sq <- sf::st_sf(id = 1, geometry = sf::st_sfc(sf::st_polygon(list(rbind(
+        c(0, 0), c(0.5, 0.01), c(1, 0), c(1, 1), c(0, 1), c(0, 0))))))
+      nrow(sf::st_coordinates(rmapshaper::ms_simplify(sq, keep = 0.5))) < nrow(sf::st_coordinates(sq))
     }, TRUE)
   )
 }

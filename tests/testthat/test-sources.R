@@ -48,6 +48,7 @@ test_that("local_build_info accepts pure-R packages and rejects compiled ones", 
   ok <- local_build_info("fixturepkg", list(r_minor = paste(R.version$major, sub("\\..*$", "", R.version$minor), sep = ".")))
   expect_true(ok$ok)
   expect_equal(ok$deps, "shiny")
+  local_mocked_bindings(universe_build = function(...) list(ok = FALSE, why = "R-universe has no WebAssembly build of it"))
   compiled <- local_build_info("jsonlite", list(r_minor = "4.6"))
   expect_false(compiled$ok)
   expect_match(compiled$why, "compiled code")

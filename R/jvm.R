@@ -11,11 +11,13 @@
 #      JVM loads at start (served files under the R path, .partN pieces
 #      included) and the `paths:` the shim rewrites in string arguments;
 #   3. writes runtimes/cheerpj/jvm.json and adds jvm-host.js to the app's pages;
-#   4. appends the service-worker handler (sw-jvm.js) to shinylive-sw.js.
+#   4. appends the service-worker handler (runtimes/sw-runtime.js) to shinylive-sw.js.
 # The JVM boots while webR does; _gallery_boot.R waits for it before app.R runs.
 
 JVM_BACKEND <- "cheerpj"
-SW_MARKER <- "/* shinystatic: JVM calls (runtimes/cheerpj/sw-jvm.js) */"
+SW_MARKER <- "/* shinystatic: runtime calls (runtimes/sw-runtime.js) */"
+# The marker of the earlier, JVM-only handler: a site patched with it is re-patched.
+OLD_SW_MARKERS <- "/* shinystatic: JVM calls (runtimes/cheerpj/sw-jvm.js) */"
 
 jvm_runs <- function(runs) Filter(function(r) identical(r$backend, JVM_BACKEND), runs %||% list())
 
@@ -113,19 +115,21 @@ finish_jvm_export <- function(app_dir, run, served, split = NULL) {
   dir <- file.path(app_dir, "runtimes", JVM_BACKEND)
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   write(jsonlite::toJSON(spec, auto_unbox = TRUE, pretty = TRUE), file.path(dir, "jvm.json"))
-  inject_jvm_host(app_dir)
+  inject_host(app_dir, "runtimes/cheerpj/jvm-host.js")
   invisible(length(files))
 }
 
-inject_jvm_host <- function(app_dir) {
-  pages <- c(index.html = "runtimes/cheerpj/jvm-host.js", `edit/index.html` = "../runtimes/cheerpj/jvm-host.js")
+# Add a runtime's host script (jvm-host.js, js-host.js) to the app's pages. It
+# starts the runtime's worker in the page and registers it with the service worker.
+inject_host <- function(app_dir, script) {
+  pages <- c(index.html = script, `edit/index.html` = paste0("../", script))
   for (page in names(pages)) {
     f <- file.path(app_dir, page)
     if (!file.exists(f)) next
     html <- readLines(f, warn = FALSE)
-    if (any(grepl("jvm-host.js", html, fixed = TRUE))) next
-    # Before shinylive's own scripts, so the JVM starts while webR loads and the
-    # page token exists when the boot step reads it.
+    if (any(grepl(basename(script), html, fixed = TRUE))) next
+    # Before shinylive's own scripts, so the runtime starts while webR loads and
+    # the page token exists when the boot step reads it.
     tag <- sprintf('<script src="%s"></script>', pages[[page]])
     at <- grep("<script", html, fixed = TRUE)[1]
     html <- if (is.na(at)) sub("</head>", paste0(tag, "\n</head>"), html, fixed = TRUE) else append(html, tag, at - 1)
@@ -134,14 +138,15 @@ inject_jvm_host <- function(app_dir) {
 }
 
 # shinylive-sw.js is shared by every app on the site; the handler only answers
-# POSTs to .../__jvm/<token>, so apps without a JVM are untouched.
+# POSTs to .../__jvm/<token> and .../__js/<token>, so other apps are untouched.
 patch_service_worker <- function(export_dir) {
   sw <- file.path(export_dir, "shinylive-sw.js")
   if (!file.exists(sw)) return(invisible("no service worker"))
   js <- readChar(sw, file.size(sw), useBytes = TRUE)
-  handler <- readLines(file.path(runtimes_dir(), JVM_BACKEND, "sw-jvm.js"), warn = FALSE)
+  handler <- readLines(file.path(runtimes_dir(), "sw-runtime.js"), warn = FALSE)
   block <- paste(c("", SW_MARKER, handler, ""), collapse = "\n")
-  at <- regexpr(SW_MARKER, js, fixed = TRUE)
+  found <- vapply(c(SW_MARKER, OLD_SW_MARKERS), function(m) regexpr(m, js, fixed = TRUE), integer(1))
+  at <- if (any(found > 0)) min(found[found > 0]) else -1L
   if (at > 0) {
     # Re-patch with the current handler: everything from the marker on is ours.
     js <- substr(js, 1, at - 2)
