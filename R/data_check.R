@@ -58,11 +58,16 @@ data_file_packages <- function(files, max_mib = 200) {
     "}, '')",
     "writeLines(res, args[2])"
   ), script)
-  status <- suppressWarnings(system2(
-    file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script), shQuote(list_file), shQuote(out_file)),
-    stdout = FALSE, stderr = FALSE,
-    env = paste0("R_LIBS=", shQuote(paste(c(project_lib(), .libPaths()), collapse = .Platform$path.sep)))
-  ))
+  # R_LIBS is set with with_envvar(), not system2(env =): that puts
+  # NAME=value before the command, which only Unix shells understand, so on
+  # Windows the child never ran and every file looked fine.
+  status <- withr::with_envvar(
+    c(R_LIBS = paste(c(project_lib(), .libPaths()), collapse = .Platform$path.sep)),
+    suppressWarnings(system2(
+      file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(script), shQuote(list_file), shQuote(out_file)),
+      stdout = FALSE, stderr = FALSE
+    ))
+  )
   if (!identical(as.integer(status), 0L) || !file.exists(out_file)) return(list())
   got <- readLines(out_file)
   if (length(got) != length(files)) return(list())

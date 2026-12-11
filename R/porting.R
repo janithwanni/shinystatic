@@ -33,12 +33,12 @@ run_prebuild <- function(script, dest, id) {
   log_step(id, ": running prebuild ", basename(script))
   # The prebuild sees the project library first and then the user's normal R
   # library, because it may need native-only packages such as a database driver.
-  out <- suppressWarnings(system2(
-    file.path(R.home("bin"), "Rscript"), shQuote(script),
-    env = c(paste0("STAGE_DIR=", shQuote(dest)), paste0("GALLERY_ROOT=", shQuote(ss_base())), paste0("SHINYSTATIC_BASE=", shQuote(ss_base())),
-            paste0("R_LIBS=", shQuote(project_lib()))),
-    stdout = TRUE, stderr = TRUE
-  ))
+  # Set for the child with with_envvar(), not system2(env =): that puts
+  # NAME=value before the command, which only Unix shells understand.
+  out <- withr::with_envvar(
+    c(STAGE_DIR = dest, GALLERY_ROOT = ss_base(), SHINYSTATIC_BASE = ss_base(), R_LIBS = project_lib()),
+    suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), shQuote(script), stdout = TRUE, stderr = TRUE))
+  )
   if (!is.null(attr(out, "status")) && attr(out, "status") != 0) {
     stop(id, ": prebuild failed:\n", paste(tail(out, 20), collapse = "\n"))
   }

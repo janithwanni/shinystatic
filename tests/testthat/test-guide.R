@@ -91,7 +91,8 @@ test_that("hints are written as R calls, or as commands under the CLI", {
   expect_equal(cmd_hint("serve", dest = "site"), 'shinystatic::serve("site")')
   expect_equal(cmd_hint("doctor"), "shinystatic::doctor()")
   withr::local_options(shinystatic.cli = TRUE)
-  expect_equal(cmd_hint("export", c("a", "my app"), "site"), "shinystatic export a 'my app' -o site")
+  # Quoted for the platform's shell: 'my app' on Unix, "my app" on Windows.
+  expect_equal(cmd_hint("export", c("a", "my app"), "site"), paste("shinystatic export a", shQuote("my app"), "-o site"))
   expect_equal(cmd_hint("doctor"), "shinystatic doctor")
 })
 
