@@ -26,13 +26,18 @@ test_that("R data that needs a package to load is found, and plain data is not",
 
 test_that("arrow's ALTREP columns are caught, and plain vectors are not", {
   skip_if_not_installed("arrow")
+  # Looked up at run time rather than called with ::, which R CMD check would
+  # require in Suggests: CI would then install arrow (large, and built from
+  # source on some platforms) for this one test, which skips without it.
+  write_parquet <- getExportedValue("arrow", "write_parquet")
+  read_parquet <- getExportedValue("arrow", "read_parquet")
   dir <- withr::local_tempdir()
   pq <- file.path(dir, "x.parquet")
-  arrow::write_parquet(data.frame(x = c(1.5, 2.5), s = c("a", "b")), pq)
+  write_parquet(data.frame(x = c(1.5, 2.5), s = c("a", "b")), pq)
   altrep <- file.path(dir, "altrep.rds")
-  saveRDS(as.data.frame(arrow::read_parquet(pq)), altrep)
+  saveRDS(as.data.frame(read_parquet(pq)), altrep)
   plain <- file.path(dir, "plain.rds")
-  withr::with_options(list(arrow.use_altrep = FALSE), saveRDS(as.data.frame(arrow::read_parquet(pq)), plain))
+  withr::with_options(list(arrow.use_altrep = FALSE), saveRDS(as.data.frame(read_parquet(pq)), plain))
   needs <- data_file_packages(c(altrep, plain))
   expect_true("arrow" %in% needs[[altrep]])
   expect_false("arrow" %in% needs[[plain]])

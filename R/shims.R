@@ -329,11 +329,38 @@ local({
 # ---- Pyodide, self-hosted ---------------------------------------------------
 #
 # The shinylive assets carry a full Pyodide distribution (for Shiny for Python;
-# 0.27.7 with assets 0.10.12, ~660 MB with every wheel). An app gets the core
+# 0.27.7 with assets 0.10.12, 314.0.7 with assets 0.11.0, ~660 MB with every wheel). An app gets the core
 # (~14 MB) plus the wheels it lists under `runtimes: reticulate: options:
 # packages:` and their dependencies, copied once into apps/shinylive/pyodide/,
 # where every app's worker finds it (../pyodide/ from apps/shinylive/webr/).
+#
+# Two layouts are supported. Up to Pyodide 0.27 (assets 0.10.*), the module
+# Emscripten builds is a classic script, pyodide.asm.js. From Pyodide 314
+# (assets 0.11.*; Pyodide's versions follow CPython's from 0.28 on) it is an ES
+# module, pyodide.asm.mjs, loaded by pyodide.mjs; runtime.js picks the loader by
+# which of the two it finds.
 PYODIDE_CORE <- c("pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json")
+PYODIDE_CORE_MODULE <- c("pyodide.js", "pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json")
+
+# The core files of the distribution in `dir`.
+pyodide_core_files <- function(dir) {
+  if (file.exists(file.path(dir, "pyodide.asm.mjs"))) PYODIDE_CORE_MODULE else PYODIDE_CORE
+}
+
+# Pyodide's version. The lock file names it up to 0.27 (info: version:); from
+# 314 it does not, and the loader carries it, as the string it reports as
+# pyodide.version.
+pyodide_version <- function(dir, lock = NULL) {
+  v <- lock$info$version
+  if (!is.null(v)) return(v)
+  js <- file.path(dir, "pyodide.js")
+  if (file.exists(js)) {
+    text <- paste(readLines(js, warn = FALSE), collapse = "\n")
+    m <- regmatches(text, regexec('getInstantiateWasmFunc"\\);var [A-Za-z_$][A-Za-z0-9_$]*="([0-9][^"]*)"', text))[[1]]
+    if (length(m) == 2) return(m[2])
+  }
+  if (!is.null(lock$info$python)) paste0("for Python ", lock$info$python) else "unknown version"
+}
 
 pyodide_dist_dir <- function(cfg = read_config()) {
   file.path(shinylive_assets_dir(cfg), "shinylive", "pyodide")
@@ -413,18 +440,20 @@ stage_pyodide <- function(export_dir, packages, cfg = read_config()) {
     stop("Pyodide is not in the shinylive assets (", src, "); cannot ship the pyodide runtime")
   }
   lock <- jsonlite::read_json(file.path(src, "pyodide-lock.json"))
+  version <- pyodide_version(src, lock)
+  core <- pyodide_core_files(src)
   cl <- pyodide_closure(packages, lock)
   if (length(cl$unknown)) {
-    stop("Not Pyodide packages (", lock$info$version, "): ", paste(cl$unknown, collapse = ", "))
+    stop("Not Pyodide packages (", version, "): ", paste(cl$unknown, collapse = ", "))
   }
   to <- file.path(export_dir, "shinylive", "pyodide")
   dir.create(to, recursive = TRUE, showWarnings = FALSE)
-  for (f in c(PYODIDE_CORE, cl$files)) {
+  for (f in c(core, cl$files)) {
     target <- file.path(to, f)
     if (file.exists(target) && file.size(target) == file.size(file.path(src, f))) next
     file.copy(file.path(src, f), target, overwrite = TRUE)
   }
-  invisible(list(version = lock$info$version, packages = cl$packages, files = c(PYODIDE_CORE, cl$files)))
+  invisible(list(version = version, packages = cl$packages, files = c(core, cl$files)))
 }
 
 # ---- credits ----------------------------------------------------------------

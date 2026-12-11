@@ -63,6 +63,41 @@ test_that("stage_pyodide copies the core and only the needed wheels", {
   expect_error(stage_pyodide(out, list("torch"), cfg = list()), "Not Pyodide packages")
 })
 
+test_that("Pyodide 314's layout is recognised: an ES-module core, and its version from the loader", {
+  classic <- withr::local_tempdir()
+  writeLines("x", file.path(classic, "pyodide.asm.js"))
+  expect_equal(pyodide_core_files(classic), PYODIDE_CORE)
+  modern <- withr::local_tempdir()
+  writeLines("x", file.path(modern, "pyodide.asm.mjs"))
+  expect_equal(pyodide_core_files(modern), PYODIDE_CORE_MODULE)
+  expect_true(all(c("pyodide.mjs", "pyodide.asm.mjs") %in% PYODIDE_CORE_MODULE))
+  expect_false("pyodide.asm.js" %in% PYODIDE_CORE_MODULE)
+
+  # 0.27 names its version in the lock file; 314 does not, and pyodide.js carries it.
+  expect_equal(pyodide_version(classic, list(info = list(version = "0.27.7"))), "0.27.7")
+  writeLines('i(xe,"getInstantiateWasmFunc");var ee="314.0.7";function A(e){}', file.path(modern, "pyodide.js"))
+  expect_equal(pyodide_version(modern, list(info = list(python = "3.14.2"))), "314.0.7")
+  unlink(file.path(modern, "pyodide.js"))
+  expect_equal(pyodide_version(modern, list(info = list(python = "3.14.2"))), "for Python 3.14.2")
+})
+
+test_that("stage_pyodide ships Pyodide 314's module core, not the old classic one", {
+  dist <- tempfile("dist-")
+  dir.create(dist)
+  for (f in c(PYODIDE_CORE_MODULE[PYODIDE_CORE_MODULE != "pyodide-lock.json"], "numpy.whl")) writeLines(f, file.path(dist, f))
+  writeLines('i(xe,"getInstantiateWasmFunc");var ee="314.0.7";', file.path(dist, "pyodide.js"))
+  jsonlite::write_json(list(info = list(abi_version = "2026_0", python = "3.14.2"), packages = list(
+    numpy = list(file_name = "numpy.whl", depends = list()),
+    libopenblas = list(file_name = "libopenblas.zip", depends = list(), package_type = "shared_library")
+  )), file.path(dist, "pyodide-lock.json"), auto_unbox = TRUE)
+  local_mocked_bindings(pyodide_dist_dir = function(cfg = NULL) dist)
+
+  out <- tempfile("site-")
+  res <- stage_pyodide(out, list("numpy"), cfg = list())
+  expect_setequal(list.files(file.path(out, "shinylive", "pyodide")), c(PYODIDE_CORE_MODULE, "numpy.whl"))
+  expect_equal(res$version, "314.0.7")
+})
+
 test_that("app.R runs the app's code once the runtimes are up, and a stand-in before", {
   dir <- withr::local_tempdir()
   writeLines(c("as.character(Sys.getenv('TEST_BOOT_STATE'))"), file.path(dir, BOOT_FILE))

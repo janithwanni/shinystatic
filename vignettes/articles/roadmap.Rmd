@@ -10,6 +10,9 @@ something missing, [open an issue](https://github.com/janithwanni/shinystatic/is
 
 ## Recently done
 
+- **Python 3.14.** Exports use shinylive's 0.11 assets, which bring Pyodide
+  314 (Python 3.14, pandas 3, numpy 2.4). The assets are pinned, so a new
+  shinylive release no longer changes a build without warning.
 - **Help when something goes wrong.** Every blocking problem and warning
   from `assess()` and `export()` now comes with a line saying what to do,
   and each run ends with the command to run next. A wrong app folder, invalid

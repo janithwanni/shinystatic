@@ -240,8 +240,8 @@ source_python("stats.py")
 - **Pyodide builds only.** Only packages with a
   [Pyodide build](https://pyodide.org/en/stable/usage/packages-in-pyodide.html)
   work. `py_install()` and `pip` cannot run in the page.
-- **Self-hosted.** Python and its packages are copied from the shinylive
-  assets and served with the app.
+- **Self-hosted.** Python 3.14 (Pyodide 314) and its packages are copied
+  from the shinylive assets and served with the app.
 - **Plots.** matplotlib draws with its Agg backend, so save figures to files
   (`plt$savefig("plot.png")`) and show them with `renderImage()`.
 - **Files.** Python sees R's files: R's home folder and `/tmp` are shared,
@@ -315,8 +315,14 @@ set and points the staged app at the new files.
 
 ## Versions
 
-Each release pins the shinylive R package (0.5.0), its web assets (0.10.12),
-webR (0.6.0, R 4.6), CheerpJ 5.0 and Pyodide 0.27.7. shinylive's own files
+Each release pins shinylive's web assets (0.11.0), and with them webR (0.6.0,
+R 4.6) and Pyodide (314.0.7, Python 3.14), plus CheerpJ 5.0. It works with the
+shinylive R package 0.5.0 or later: since shinylive 0.6.0 the assets would
+otherwise follow the newest release, and the pin keeps a build the same from
+one day to the next. To try other assets, set
+`options(shinystatic.config = list(assets_version = "..."))`; the reticulate
+runtime reads both the Pyodide of assets 0.11 and the older 0.27 of assets
+0.10. shinylive's own files
 ship unchanged: the pages come from shinystatic's template, whose script
 registers shinystatic's service worker (shinylive's, plus shinystatic's
 routes) and then loads shinylive.

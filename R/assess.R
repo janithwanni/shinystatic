@@ -225,7 +225,7 @@ assess_app <- function(app, staged, cfg = read_config(), db = wasm_index(cfg),
       unknown <- if (is.null(lock)) character() else pyodide_closure(r$options$packages, lock)$unknown
       if (length(unknown)) {
         add("block", paste0("runtime:pyodide-package:", r$name),
-            sprintf("Not available as Pyodide %s packages: %s", lock$info$version, paste(unknown, collapse = ", ")),
+            sprintf("Not available as Pyodide %s packages: %s", pyodide_version(pyodide_dist_dir(cfg), lock), paste(unknown, collapse = ", ")),
             fix = c("Check the names against https://pyodide.org/en/stable/usage/packages-in-pyodide.html (the import name can differ from the pip name).",
                     "A pure-Python package can be copied into the app's folder and imported from there; one with compiled code needs a Pyodide build."))
         next
